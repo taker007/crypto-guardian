@@ -218,7 +218,15 @@ describe('taxonomy contract · snapshot is current with crypto-intel', () => {
       { stdio: 'pipe' },
     );
     const after = readFileSync(SNAPSHOT_PATH, 'utf8');
-    const norm = (s: string) => JSON.parse(s.replace(/"generatedFrom":\s*"[^"]*"/u, '""'));
+    // The backend commit is informational: crypto-intel moving does not by
+    // itself mean the VOCABULARY drifted, and failing on every unrelated
+    // backend commit would train people to ignore this test.
+    const norm = (s: string) => {
+      const parsed = JSON.parse(s);
+      delete parsed.generatedFromCommit;
+      delete parsed.generatedFrom;
+      return parsed;
+    };
     expect(norm(after)).toEqual(norm(before));
   });
 });
