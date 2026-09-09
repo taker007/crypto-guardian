@@ -137,3 +137,78 @@ describe('risk-level alignment across every field it overrides', () => {
     expect(result?.message.summary).toBe('This contract can prevent you from selling.');
   });
 });
+
+describe('transaction simulator contract', () => {
+  const ORIGINAL_FETCH = globalThis.fetch;
+  afterEach(() => {
+    globalThis.fetch = ORIGINAL_FETCH;
+  });
+
+  /**
+   * The simulator lives in snap-platform
+   * (packages/api/src/services/compliantWarnings.ts) and its complete severity
+   * vocabulary is HIGH | MEDIUM | LOW | INFO. An adversarial review recorded
+   * this endpoint as unreadable and therefore treated the whole
+   * transaction-insight panel as resting on an unverified contract. It is
+   * readable — in snap-platform rather than crypto-intel — so the contract is
+   * pinned here rather than assumed.
+   */
+  it.each([
+    ['HIGH', 'HIGH'],
+    ['MEDIUM', 'MEDIUM'],
+    ['LOW', 'LOW'],
+    ['INFO', 'LOW'],
+  ])('backend severity %s maps to risk level %s', async (severity, expected) => {
+    (globalThis as Record<string, unknown>).fetch = jest.fn(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        ok: true,
+        message: {
+          severity,
+          title: 'Analysis Complete',
+          summary: 'Details follow.',
+          details: [],
+          recommendation: 'Review before proceeding.',
+        },
+      }),
+    }));
+    const result = await simulateTransaction({
+      chainId: 'eth',
+      from: '0x1',
+      to: '0x2',
+      data: '0x',
+      value: '0x0',
+    });
+    expect(result?.message.riskLevel).toBe(expected);
+  });
+
+  it('an unrecognised severity becomes UNKNOWN and is forced to the generic panel', async () => {
+    // The residual must not resolve to LOW: inventing reassurance about a
+    // transaction we could not grade is the failure this release removes.
+    (globalThis as Record<string, unknown>).fetch = jest.fn(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        ok: true,
+        message: {
+          severity: 'SOME_FUTURE_SEVERITY',
+          title: 'No Significant Risk Detected',
+          summary: 'Nothing found.',
+          details: [],
+          recommendation: 'Proceed.',
+        },
+      }),
+    }));
+    const result = await simulateTransaction({
+      chainId: 'eth',
+      from: '0x1',
+      to: '0x2',
+      data: '0x',
+      value: '0x0',
+    });
+    expect(result?.message.riskLevel).not.toBe('LOW');
+    // enforceRiskLevelAlignment replaces the reassuring copy for UNKNOWN.
+    expect(result?.message.summary).not.toBe('Nothing found.');
+  });
+});
