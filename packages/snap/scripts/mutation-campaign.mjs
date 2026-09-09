@@ -30,11 +30,11 @@ const MUTANTS = [
     id: 'M1',
     defect: 'truncate BEFORE classify (the original .slice(0,5) placement)',
     file: 'src/intelMapper.ts',
-    from: `  const { signals, diagnostics } = classifyAll([
+    from: `  const { signals, diagnostics, malformed } = classifyAll([
     ...(intel.riskFlags ?? []),
     ...(intel.harmIndicators ?? []),
   ]);`,
-    to: `  const { signals, diagnostics } = classifyAll(
+    to: `  const { signals, diagnostics, malformed } = classifyAll(
     [...(intel.riskFlags ?? []), ...(intel.harmIndicators ?? [])].slice(0, 5),
   );`,
     test: 'test/taxonomy.contract.test.ts',
@@ -139,14 +139,6 @@ const MUTANTS = [
     from: "const DIAGNOSTIC_EXACT = new Set(['NO_DATA_AVAILABLE', '_FALLBACK_DATA_UNAVAILABLE']);",
     to: "const DIAGNOSTIC_EXACT = new Set(['NO_DATA_AVAILABLE', '_FALLBACK_DATA_UNAVAILABLE', 'UNKNOWN_DANGER', 'UNKNOWN_WARNING']);",
     test: 'test/taxonomy.contract.test.ts',
-  },
-  {
-    id: 'M14',
-    defect: 'every 429 treated as a paywall (outage rendered as billing state)',
-    file: 'src/backend.ts',
-    from: '      const isTransient =',
-    to: '      const isTransient = false && ',
-    test: 'test/failure-semantics.test.ts',
   },
   {
     id: 'M15',

@@ -292,3 +292,40 @@ describe('mapIntelToObservations (formal mode)', () => {
     expect(result.observations).toContain('Liquidity pool depth: $45K');
   });
 });
+
+describe('mapIntelToObservations · counting', () => {
+  it('REGRESSION: informational facts are not counted as risk indicators', () => {
+    // TOKEN_2022 is live today (birdeyeService.ts:185) and merely says the
+    // token uses a newer program. The DeBank wallet-profile codes are neutral
+    // or positive outright. Counting them made the summary frame false even
+    // where every individual bullet was accurate.
+    const result = mapIntelToObservations(
+      makeIntel({ riskScore: 40, riskFlags: ['TOKEN_2022', 'SMART_MONEY', 'WHALE_WALLET'] }),
+    );
+    // The bullets still render — nothing is dropped...
+    expect(result.observations.length).toBeGreaterThanOrEqual(3);
+    // ...but they are not described as risk indicators.
+    expect(result.riskSummary).not.toMatch(/3 (risk indicators|found|flags)/u);
+  });
+
+  it('CONTROL: genuine risk signals ARE counted', () => {
+    const result = mapIntelToObservations(
+      makeIntel({ riskScore: 40, riskFlags: ['LOW_LIQUIDITY', 'HIGH_TAX'] }),
+    );
+    expect(result.riskSummary).toMatch(/2/u);
+  });
+
+  it('REGRESSION: a summary never claims "no high-severity" above a High bullet', () => {
+    // Reachable on a TRUSTED ASSET: risk-tiers.ts:375 suppresses CONTROL_RISK
+    // from SCORING while the flags still ship, so USDC on Solana scores SAFE
+    // while carrying mint and freeze authority — both Severity.High.
+    const result = mapIntelToObservations(
+      makeIntel({
+        riskScore: 20,
+        recommendation: 'SAFE',
+        riskFlags: ['MINT_AUTHORITY_PRESENT', 'FREEZE_AUTHORITY_PRESENT'],
+      }),
+    );
+    expect(result.riskSummary).not.toMatch(/no high-severity|nothing severe/iu);
+  });
+});

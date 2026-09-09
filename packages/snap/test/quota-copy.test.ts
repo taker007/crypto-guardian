@@ -1,4 +1,4 @@
-import { getCopy, COPY_MODE } from '../src/copy';
+import { getCopy, COPY_MODE, copy } from '../src/copy';
 
 /**
  * Phase 6C §6 — the quota screen must be truthful.
@@ -45,25 +45,34 @@ describe('quota copy', () => {
     // transaction analysis: simulationClient.ts:157 sends the signing account
     // to /api/tx/simulate on every Ethereum transaction. It is the exact claim
     // test/outbound-privacy.test.ts exists to document as false, and it had
-    // been deleted from a test file only to reappear in customer copy on the
-    // screen most likely to prompt a privacy-conscious user to act.
+    // been deleted from a test file only to reappear in customer copy.
     //
-    // Any statement about not sending the account address must be scoped to
-    // the path where it holds.
-    const c = getCopy() as unknown as Record<string, string>;
-    for (const [key, value] of Object.entries(c)) {
-      if (typeof value !== 'string') continue;
-      const claimsNeverSends =
-        /(does not|doesn't|never)\s+(send|transmit|share)[^.]*\b(wallet|account)\s+address/iu.test(
+    // SCANS BOTH MODES. The first version of this test read getCopy(), which
+    // returns only the active mode ('plain'), so a mutation campaign proved it
+    // did not catch the same sentence reintroduced into the 'formal' table.
+    // Copy that ships in either mode is copy that can reach a customer.
+    const claimsNeverSends =
+      /(does not|doesn't|never)\s+(send|transmit|share)[^.]*\b(wallet|account)\s+address/iu;
+
+    for (const mode of ['formal', 'plain'] as const) {
+      for (const [key, value] of Object.entries(copy[mode] as Record<string, unknown>)) {
+        if (typeof value !== 'string' || !claimsNeverSends.test(value)) continue;
+        // If such a claim is made at all, it must name the scope it holds for.
+        expect({ mode, key, value, scoped: /\bscan/iu.test(value) }).toEqual({
+          mode,
+          key,
           value,
-        );
-      if (!claimsNeverSends) continue;
-      // If such a claim is made at all, it must name the scope it is true of.
-      expect({ key, value, scoped: /\bscan/iu.test(value) }).toEqual({
-        key,
-        value,
-        scoped: true,
-      });
+          scoped: true,
+        });
+      }
+    }
+  });
+
+  it('both copy modes define the quota keys', () => {
+    for (const mode of ['formal', 'plain'] as const) {
+      const c = copy[mode] as Record<string, unknown>;
+      expect(typeof c.blockedDailyResumes).toBe('string');
+      expect(typeof c.blockedPaidHint).toBe('string');
     }
   });
 
