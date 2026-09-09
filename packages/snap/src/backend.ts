@@ -8,8 +8,14 @@
 // Returns:
 //   { type: 'success', data, usage, conversion } — successful scan
 //   { type: 'blocked', usage, conversion }        — rate/usage limit hit
-//   { type: 'eoa' }                               — address is not a contract
-//   { type: 'unavailable', reason }               — backend error/timeout
+//   { type: 'non-contract', addressClass, … }     — not a token contract
+//   { type: 'unavailable', kind, reason }         — operational failure
+//   { type: 'invalid-input', reason }             — malformed target
+//
+// The variants are kept distinct on purpose. Only 'success' may ever carry a
+// security verdict; every other outcome describes something about the REQUEST
+// or the SERVICE, and rendering any of them as a risk level — in either
+// direction — fabricates a finding.
 // =============================================================================
 
 import { SCAN_API_URL } from './config';
@@ -86,6 +92,9 @@ const TIMEOUT_MS = 8000;
  * - POSTs to /api/scan
  * - Returns a structured ScanOutcome (never throws)
  */
+/** The only risk levels that constitute an actual verdict. */
+const VERDICT_LEVELS = new Set(['LOW', 'MEDIUM', 'HIGH', 'CRITICAL']);
+
 export async function fetchRiskFromCryptoIntel(
   tokenAddress: string,
   chainId: string = 'eth',
@@ -113,22 +122,118 @@ export async function fetchRiskFromCryptoIntel(
       };
     }
 
-    // ── 400: Bad request (EOA, invalid address, etc.) ───────────────────
+    // ── 400: not a token contract, or a malformed target ────────────────
     if (response.status === 400) {
       const body = await response.json().catch(() => ({}));
-      if (body.message === 'Address is not a contract') {
-        return { type: 'eoa' };
+
+      // Prefer the machine-readable code. `message` is matched as a fallback
+      // because a backend older than the H1 hotfix sends only that string, and
+      // a Snap in the field may outlive the backend it was built against.
+      const isNonContract =
+        body.code === 'NOT_A_TOKEN_CONTRACT' || body.message === 'Address is not a contract';
+
+      if (isNonContract) {
+        const cls = body.addressClass;
+        return {
+          type: 'non-contract',
+          addressClass:
+            cls === 'eoa' || cls === 'delegated-eoa' ? cls : 'unknown',
+          ...(typeof body.delegatesTo === 'string' ? { delegatesTo: body.delegatesTo } : {}),
+          ...(typeof body.detail === 'string' ? { detail: body.detail } : {}),
+        };
       }
-      return { type: 'unavailable', reason: body.message || 'Invalid request' };
+
+      // A malformed target is the CALLER's problem, not the token's. It is
+      // deliberately its own outcome so the UI never implies a risk finding.
+      return { type: 'invalid-input', reason: body.message || 'Invalid request' };
     }
 
-    // ── Other non-200: Backend error ────────────────────────────────────
+    // ── 503 with an explicit unavailable code: the backend told us it could
+    //    not complete the analysis. It deliberately sends no risk block, so
+    //    there is nothing to render as a verdict — and nothing may be invented.
+    if (response.status === 503) {
+      const body = await response.json().catch(() => ({}));
+      return {
+        type: 'unavailable',
+        kind: 'analysis-unavailable',
+        reason: typeof body.message === 'string' ? body.message : undefined,
+      };
+    }
+
+    // ── Other non-200 ───────────────────────────────────────────────────
     if (!response.ok) {
-      return { type: 'unavailable', reason: `Backend returned ${response.status}` };
+      return {
+        type: 'unavailable',
+        kind: response.status >= 500 ? 'server-error' : 'network',
+        reason: `Backend returned ${response.status}`,
+      };
     }
 
     // ── 200: Successful scan ────────────────────────────────────────────
-    const raw = await response.json();
+    // A 200 whose body is not parseable, or which lacks the risk block, is an
+    // OPERATIONAL failure — not an empty verdict. Reading `raw.risk.level`
+    // unguarded (as earlier versions did) throws inside a snap_dialog handler
+    // with no error boundary, and the user sees nothing at all.
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    let raw: any;
+    try {
+      raw = await response.json();
+    } catch {
+      return { type: 'unavailable', kind: 'malformed', reason: 'Unreadable response' };
+    }
+    if (!raw || typeof raw !== 'object') {
+      return { type: 'unavailable', kind: 'malformed', reason: 'Unreadable response' };
+    }
+
+    // ── HTTP 200 IS NOT A SYNONYM FOR "VERDICT AVAILABLE" ───────────────
+    //
+    // The backend has a success-status failure shape: an unresolvable pool ID
+    // answers 200 with `reportStatus:'POOL_ID_UNRESOLVED'`, `intel:null` and
+    // `risk.level:'UNKNOWN'` (scan.ts:1403-1415). Both shipped Snap versions
+    // routed on `response.ok`, took the success branch, and ran 'UNKNOWN'
+    // through mapRiskLevel's `default:` — rendering HIGH for an address the
+    // backend explicitly declined to assess.
+    //
+    // That is the same defect H1 removed from the catch-all handler ("because
+    // the status was 200, every consumer classified it as a successful
+    // analysis"), surviving in a branch H1 did not touch. So the verdict test
+    // here is positive rather than negative: a verdict renders only when the
+    // body actually carries one.
+    if (raw.reportStatus === 'POOL_ID_UNRESOLVED') {
+      const ctx = (raw.poolContext ?? {}) as Record<string, unknown>;
+      return {
+        type: 'pool-unresolved',
+        ...(typeof ctx.poolId === 'string' ? { poolId: ctx.poolId } : {}),
+        ...(typeof ctx.chain === 'string' ? { chain: ctx.chain } : {}),
+        ...(typeof ctx.reason === 'string' ? { reason: ctx.reason } : {}),
+      };
+    }
+
+    // Any other non-verdict marker on a 200 is an unknown state. Refusing to
+    // render is the only safe response: this branch exists so a future backend
+    // reportStatus cannot silently reach the success path the way
+    // POOL_ID_UNRESOLVED did.
+    if (typeof raw.reportStatus === 'string' || typeof raw.analysisStatus === 'string') {
+      return {
+        type: 'unavailable',
+        kind: 'malformed',
+        reason: 'Analysis did not produce a verdict',
+      };
+    }
+
+    if (!raw.risk || typeof raw.risk !== 'object') {
+      return { type: 'unavailable', kind: 'malformed', reason: 'Response missing risk data' };
+    }
+
+    // 'UNKNOWN' is a non-verdict, not a severity, and must never be coerced
+    // into one.
+    if (!VERDICT_LEVELS.has(String(raw.risk.level))) {
+      return {
+        type: 'unavailable',
+        kind: 'malformed',
+        reason: 'Analysis did not produce a verdict',
+      };
+    }
 
     // Remap backend field name for compliance
     if (raw.intel) {
@@ -148,6 +253,7 @@ export async function fetchRiskFromCryptoIntel(
     const isAbort = err instanceof Error && err.name === 'AbortError';
     return {
       type: 'unavailable',
+      kind: isAbort ? 'timeout' : 'network',
       reason: isAbort ? 'Analysis timed out' : 'Unable to reach backend',
     };
   }

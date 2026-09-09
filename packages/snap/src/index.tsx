@@ -5,6 +5,7 @@ import type { RiskLevel, Tradeability, TokenAnalysis, ConversionSignals } from '
 import { getCopy, getDynamicCopy, COPY_MODE } from './copy';
 import { fetchRiskFromCryptoIntel } from './backend';
 import type { ScanResponse } from './backend';
+import { mapRiskLevel, getRiskLevelLabel, mapTradeability } from './riskLevel';
 import { mapIntelToObservations, buildIntelReportUrl } from './intelMapper';
 import { simulateTransaction } from './simulationClient';
 import type { DisplayMessage } from './simulationClient';
@@ -35,18 +36,6 @@ let lastShownConversionStage: string | null = null;
 /**
  * Get display label for risk level
  */
-function getRiskLevelLabel(level: RiskLevel): string {
-  switch (level) {
-    case 'LOW':
-      return 'LOW';
-    case 'HIGH':
-      return 'HIGH';
-    case 'CRITICAL':
-      return 'CRITICAL';
-    default:
-      return 'UNKNOWN';
-  }
-}
 
 /**
  * Get display label for tradeability based on copy mode
@@ -60,31 +49,11 @@ function getTradeabilityLabel(tradeability: Tradeability): string {
  * Map a backend risk level string to the SNAP RiskLevel type.
  * The backend may return "MEDIUM" which has no SNAP equivalent — fall back to HIGH.
  */
-function mapRiskLevel(level: string): RiskLevel {
-  switch (level) {
-    case 'LOW':
-      return 'LOW';
-    case 'CRITICAL':
-      return 'CRITICAL';
-    default:
-      return 'HIGH';
-  }
-}
 
 /**
  * Map a backend tradeability string to the SNAP Tradeability type.
  * Unknown values fall back to UNVERIFIED (safest default).
  */
-function mapTradeability(tradeability: string): Tradeability {
-  switch (tradeability) {
-    case 'VERIFIED':
-      return 'VERIFIED';
-    case 'BLOCKED_BY_CONTRACT':
-      return 'BLOCKED_BY_CONTRACT';
-    default:
-      return 'UNVERIFIED';
-  }
-}
 
 /** Fallback analysis returned when the backend is unreachable */
 const FALLBACK_ANALYSIS: TokenAnalysis = {
@@ -174,15 +143,33 @@ function renderBlockedState(conversion: ConversionSignals | null) {
 // EOA STATE — shown when address is a wallet, not a token contract
 // =============================================================================
 
-function renderEoaState() {
+/**
+ * The target is not a token contract.
+ *
+ * A DELEGATED EOA gets its own sentence. It is an ordinary wallet that has
+ * adopted smart-account behaviour under EIP-7702, so it does have bytecode —
+ * and telling that customer "make sure you used the token's contract address"
+ * would be wrong: they may well have pasted exactly what they meant to. This
+ * is also the address class that, before the backend hotfix, was reported as a
+ * CONFIRMED honeypot.
+ */
+function renderNonContractState(outcome: {
+  addressClass: 'eoa' | 'delegated-eoa' | 'unknown';
+  delegatesTo?: string;
+}) {
   const c = getCopy();
+  const isDelegated = outcome.addressClass === 'delegated-eoa';
 
   return (
     <Box>
-      <Heading>{c.eoaHeadline}</Heading>
+      <Heading>{isDelegated ? 'This is a wallet, not a token' : c.eoaHeadline}</Heading>
       <Divider />
 
-      <Text>{c.eoaBody}</Text>
+      <Text>
+        {isDelegated
+          ? 'This address is a wallet that uses smart-account features (EIP-7702). It is not a token contract, so token analysis does not apply to it.'
+          : c.eoaBody}
+      </Text>
 
       <Divider />
 
@@ -200,19 +187,94 @@ function renderEoaState() {
 // UNAVAILABLE STATE — shown when backend is unreachable or timed out
 // =============================================================================
 
-function renderUnavailableState(reason?: string) {
+/**
+ * The address the caller supplied could not be read as an address at all.
+ * That is a fact about the REQUEST, so it must not carry any risk wording.
+ */
+function renderInvalidInputState(reason?: string) {
   const c = getCopy();
+
+  return (
+    <Box>
+      <Heading>We could not read that address</Heading>
+      <Divider />
+
+      <Text>
+        {reason
+          ? `The address could not be checked: ${reason}`
+          : 'The address could not be checked because it is not in a recognised format.'}
+      </Text>
+
+      <Divider />
+
+      <Text>Check the address and try again. This is not a finding about any token.</Text>
+
+      <Divider />
+
+      <Text>{c.footer}</Text>
+    </Box>
+  );
+}
+
+/**
+ * An operational failure. Every branch below ends with the same promise —
+ * this says nothing about the token — because the entire class of defect this
+ * version exists to remove was operational failure being read as a verdict.
+ */
+/**
+ * The address is a liquidity pool whose underlying token could not be
+ * identified. Arrives as HTTP 200 with `risk.level:'UNKNOWN'`, which both
+ * shipped versions turned into a HIGH verdict.
+ *
+ * This screen deliberately shows NO risk level, NO tradeability row and NO
+ * score. The backend did not assess anything, so there is nothing to report
+ * in either direction — stating "HIGH" and stating "LOW" are equally
+ * fabricated here.
+ */
+function renderPoolUnresolvedState(outcome: { poolId?: string; chain?: string; reason?: string }) {
+  return (
+    <Box>
+      <Heading>That's a trading pool, not a token</Heading>
+      <Divider />
+
+      <Text>
+        This address is a liquidity pool. We could not work out which token it
+        holds, so there is nothing here for us to check.
+      </Text>
+
+      <Text>Try the token's own contract address instead.</Text>
+
+      <Divider />
+
+      <Text>
+        <Link href={`${API_BASE}/intel`}>
+          Look this up on cryptoguardians.io
+        </Link>
+      </Text>
+    </Box>
+  );
+}
+
+function renderUnavailableState(
+  kind?: 'timeout' | 'server-error' | 'network' | 'malformed' | 'analysis-unavailable',
+) {
+  const c = getCopy();
+
+  const body =
+    kind === 'timeout'
+      ? 'The analysis took too long to complete. This does not indicate a problem with the token.'
+      : kind === 'network'
+        ? 'We could not reach the analysis service. This does not indicate a problem with the token.'
+        : kind === 'malformed'
+          ? 'We received an unreadable response from the analysis service. This does not indicate a problem with the token.'
+          : 'We could not complete the analysis at this time. This does not indicate a problem with the token.';
 
   return (
     <Box>
       <Heading>Analysis Unavailable</Heading>
       <Divider />
 
-      <Text>
-        {reason === 'Analysis timed out'
-          ? 'The analysis took too long to complete. This does not indicate a problem with the token.'
-          : 'We could not complete the analysis at this time. This does not indicate a problem with the token.'}
-      </Text>
+      <Text>{body}</Text>
 
       <Divider />
 
@@ -486,18 +548,31 @@ export const onRpcRequest: OnRpcRequestHandler = async ({
         case 'blocked':
           content = renderBlockedState(outcome.conversion);
           break;
-        case 'eoa':
-          content = renderEoaState();
+        case 'non-contract':
+          content = renderNonContractState(outcome);
+          break;
+        case 'invalid-input':
+          content = renderInvalidInputState(outcome.reason);
+          break;
+        case 'pool-unresolved':
+          content = renderPoolUnresolvedState(outcome);
           break;
         case 'unavailable':
-          content = renderUnavailableState(outcome.reason);
+          content = renderUnavailableState(outcome.kind);
           break;
-        case 'success':
-        default: {
+        case 'success': {
           const analysis = mapScanToAnalysis(outcome.data);
           content = renderAnalysis(analysis, outcome.conversion);
           break;
         }
+        default:
+          // Deliberately NOT falling through to 'success'. The previous
+          // `case 'success': default:` meant any outcome the switch did not
+          // recognise was rendered as a completed analysis — so adding a
+          // variant and forgetting a case would silently manufacture a
+          // verdict. Unrecognised outcomes are operational, by definition.
+          content = renderUnavailableState(undefined);
+          break;
       }
 
       return snap.request({

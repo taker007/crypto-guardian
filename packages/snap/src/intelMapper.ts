@@ -6,6 +6,7 @@
 // =============================================================================
 
 import { COPY_MODE } from './copy';
+import { classifyAll } from './taxonomy';
 import type { IntelEnrichment } from './backend';
 
 export interface ObservationResult {
@@ -15,24 +16,16 @@ export interface ObservationResult {
   intelReportUrl: string | null;
 }
 
-const FLAG_MAP: Record<string, { formal: string; plain: string }> = {
-  'HONEYPOT_RISK':            { formal: 'Honeypot risk detected in contract',           plain: 'This token may trap your funds' },
-  'HIGH_TAX':                 { formal: 'Abnormally high transaction tax detected',      plain: 'Very high fees when buying/selling' },
-  'PROXY_CONTRACT':           { formal: 'Contract uses upgradeable proxy pattern',       plain: 'Contract code can be changed by owner' },
-  'UNVERIFIED_SOURCE':        { formal: 'Contract source code is not verified',          plain: "Contract code is hidden — can't be reviewed" },
-  'OWNERSHIP_NOT_RENOUNCED':  { formal: 'Contract ownership not renounced',              plain: 'Someone still controls this contract' },
-  'LOW_LIQUIDITY':            { formal: 'Low liquidity pool depth',                      plain: 'Very little money backing this token' },
-  'VERY_LOW_LIQUIDITY':       { formal: 'Critically low liquidity',                      plain: 'Almost no money backing this token' },
-  'MINT_AUTHORITY_PRESENT':   { formal: 'Mint authority retained — supply can increase',  plain: 'Owner can create more tokens anytime' },
-  'FREEZE_AUTHORITY_PRESENT': { formal: 'Freeze authority present — accounts can be frozen', plain: 'Owner can freeze your tokens' },
-  'HIGH_HOLDER_CONCENTRATION': { formal: 'Top holders control large supply percentage',  plain: 'A few wallets hold most of the supply' },
-  'EXTREME_HOLDER_CONCENTRATION': { formal: 'Extreme holder concentration detected',     plain: 'A tiny number of wallets control most tokens' },
-  'CREATOR_IS_NEW_WALLET':   { formal: 'Creator wallet has no prior history',            plain: 'Created by a brand-new wallet' },
-  'LP_NOT_LOCKED':           { formal: 'Liquidity pool is not locked',                   plain: 'Liquidity can be pulled at any time' },
-  'RUGCHECK_HIGH_RISK':      { formal: 'RugCheck: High rugpull risk score',              plain: 'High risk of being a rug pull' },
-  'VERY_FEW_HOLDERS':        { formal: 'Token has very few holders',                     plain: 'Almost nobody holds this token' },
-  'TOKEN_2022':              { formal: 'Token uses Token-2022 program extensions',        plain: 'Token uses newer program with extra features' },
-};
+// FLAG_MAP was removed in Phase 6C. It held 16 entries against a backend
+// vocabulary of ~78 reachable codes plus an unbounded open set minted from
+// RugCheck's free-text labels, and 6 of its 16 keys matched nothing the
+// backend emits at all (RUGCHECK_HIGH_RISK — renamed away 2026-03-01;
+// PROXY_CONTRACT — a different endpoint's vocabulary; UNVERIFIED_SOURCE,
+// OWNERSHIP_NOT_RENOUNCED, VERY_LOW_LIQUIDITY, CREATOR_IS_NEW_WALLET — zero
+// push sites anywhere, near-miss synonyms of real codes).
+//
+// Classification now lives in ./taxonomy, which is total: every code produces
+// a rendered line, so coverage no longer depends on a list staying current.
 
 // Source name mapping for display
 const SOURCE_NAMES: Record<string, string> = {
@@ -50,10 +43,21 @@ const SOURCE_NAMES: Record<string, string> = {
 const INTEL_REPORT_BASE = 'https://cryptoguardians.io/intel';
 
 /**
+ * Maximum risk lines rendered in the dialog. Applied AFTER severity ordering,
+ * and an overflow is disclosed rather than dropped.
+ */
+const MAX_SIGNALS = 8;
+
+/**
  * Generate a human-readable risk summary based on recommendation and risk score.
  */
 function buildRiskSummary(intel: IntelEnrichment): string {
-  const flagCount = intel.riskFlags.length + intel.harmIndicators.length;
+  // Counted through the same classifier that produces the bullets. The
+  // shipped version counted the raw, unsliced, unfiltered arrays while
+  // rendering a filtered subset, so the headline number and the bullets
+  // disagreed — and diagnostics inflated the count of "risk indicators".
+  const { signals } = classifyAll([...(intel.riskFlags ?? []), ...(intel.harmIndicators ?? [])]);
+  const flagCount = signals.length;
 
   if (intel.recommendation === 'DANGEROUS' || intel.riskScore >= 70) {
     return COPY_MODE === 'formal'
@@ -93,8 +97,10 @@ export function buildIntelReportUrl(contractAddress: string, chain: string = 'et
 
 /**
  * Convert intel enrichment data into user-readable observation strings.
- * Unknown flags are silently skipped. Observation count is capped to avoid
- * overwhelming the MetaMask dialog.
+ *
+ * Contract: no input code is ever silently discarded. Unrecognised codes are
+ * humanised from their own text, budget overflow is stated, and provider
+ * outages are reported as reduced coverage rather than as findings.
  */
 export function mapIntelToObservations(intel: IntelEnrichment): ObservationResult {
   const observations: string[] = [];
@@ -130,20 +136,54 @@ export function mapIntelToObservations(intel: IntelEnrichment): ObservationResul
     );
   }
 
-  // 4. Risk flag observations (max 5, most important first)
-  for (const flag of intel.riskFlags.slice(0, 5)) {
-    const mapping = FLAG_MAP[flag];
-    if (mapping) {
-      observations.push(mapping[COPY_MODE]);
-    }
+  // 4. Risk signals.
+  //
+  // ORDER MATTERS, and the shipped version had it backwards:
+  //
+  //     for (const flag of intel.riskFlags.slice(0, 5))   <- truncate
+  //       const mapping = FLAG_MAP[flag];                 <- then look up
+  //       if (mapping) { ... }                            <- then drop silently
+  //
+  // Five unrecognised codes consumed the entire budget, and a HONEYPOT at
+  // index 5 was never looked up. Since every MALICIOUS_CRITICAL code the
+  // backend can emit was unrecognised, a confirmed honeypot could render zero
+  // risk bullets.
+  //
+  // The correct order is classify -> sort by severity -> truncate. Truncation
+  // is now the LAST step and operates on ranked output, so nothing can crowd
+  // out a critical finding.
+  const { signals, diagnostics } = classifyAll([
+    ...(intel.riskFlags ?? []),
+    ...(intel.harmIndicators ?? []),
+  ]);
+
+  const shown = signals.slice(0, MAX_SIGNALS);
+  for (const signal of shown) {
+    observations.push(signal.text);
   }
 
-  // 5. Scam indicators (max 3, always alarming)
-  for (const indicator of intel.harmIndicators.slice(0, 3)) {
-    const mapping = FLAG_MAP[indicator];
-    if (mapping) {
-      observations.push(mapping[COPY_MODE]);
-    }
+  // A budget overflow is disclosed, never silent. The customer is told that
+  // more was found than fits, which is the opposite of the old behaviour.
+  const hidden = signals.length - shown.length;
+  if (hidden > 0) {
+    observations.push(
+      COPY_MODE === 'formal'
+        ? `${hidden} further risk signal${hidden === 1 ? '' : 's'} not shown`
+        : `Plus ${hidden} more warning${hidden === 1 ? '' : 's'}`,
+    );
+  }
+
+  // 5. Operational diagnostics are reported as REDUCED COVERAGE, never as a
+  //    risk bullet and never as reassurance. `_FALLBACK: ${reason}` carries a
+  //    caught exception message (goplusService.ts:348) and reaches this field
+  //    verbatim; rendering it as a finding would be the H1 defect exactly —
+  //    an outage displayed as evidence.
+  if (diagnostics.length > 0) {
+    observations.push(
+      COPY_MODE === 'formal'
+        ? `${diagnostics.length} intelligence source${diagnostics.length === 1 ? '' : 's'} did not respond — this analysis is incomplete`
+        : `${diagnostics.length} data source${diagnostics.length === 1 ? '' : 's'} didn't respond, so this check is incomplete`,
+    );
   }
 
   return {

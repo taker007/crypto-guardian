@@ -63,89 +63,139 @@ describe('mapIntelToObservations', () => {
     expect(result.observations).toContain('Liquidity: $500');
   });
 
-  // 7. HONEYPOT_RISK flag in plain mode
-  it('maps HONEYPOT_RISK flag to plain observation text', () => {
-    const result = mapIntelToObservations(
-      makeIntel({ riskFlags: ['HONEYPOT_RISK'] }),
-    );
-    expect(result.observations).toContain('This token may trap your funds');
+  // ===========================================================================
+  // Tests 7-12 below REPLACE assertions that pinned the pre-6C behaviour.
+  // Each old assertion is named with the defect it was holding in place, so
+  // this edit can be audited rather than taken on trust.
+  // ===========================================================================
+
+  // 7. HONEYPOT_RISK — text corrected.
+  // WAS: expect(...).toContain('This token may trap your funds')
+  // That is the copy for a CONFIRMED honeypot. HONEYPOT_RISK is a heuristic
+  // that the backend deliberately classifies MARKET_RISK, *not* malicious
+  // (risk-tiers.ts:41), precisely because it is not confirmed. Meanwhile the
+  // confirmed code — HONEYPOT, weight 90 — was not in the table at all, so
+  // the Snap showed the strong wording for the weak signal and nothing for
+  // the strong one.
+  it('renders HONEYPOT_RISK as an unconfirmed indicator', () => {
+    const result = mapIntelToObservations(makeIntel({ riskFlags: ['HONEYPOT_RISK'] }));
+    expect(result.observations).toContain('Honeypot indicators present (not confirmed)');
   });
 
-  // 8. Caps risk flag observations at 5
-  it('caps risk flag observations at 5', () => {
+  it('renders the CONFIRMED honeypot code, which the old table omitted entirely', () => {
+    const result = mapIntelToObservations(makeIntel({ riskFlags: ['HONEYPOT'] }));
+    expect(result.observations).toContain('Confirmed honeypot — you may be unable to sell');
+  });
+
+  // 8/9. Budget — one ranked budget replaces two blind ones.
+  // WAS: 'caps risk flag observations at 5' / 'caps harm indicator observations
+  // at 3', both slicing the RAW array before lookup. Note the old fixture was
+  // itself built from PROXY_CONTRACT / UNVERIFIED_SOURCE /
+  // OWNERSHIP_NOT_RENOUNCED — three codes the backend cannot emit — so the
+  // test proved the table matched itself, not the backend.
+  it('truncates AFTER ranking, and never hides a critical behind unknown codes', () => {
     const result = mapIntelToObservations(
       makeIntel({
         riskFlags: [
-          'HONEYPOT_RISK',
-          'HIGH_TAX',
-          'PROXY_CONTRACT',
-          'UNVERIFIED_SOURCE',
-          'OWNERSHIP_NOT_RENOUNCED',
-          'LOW_LIQUIDITY',
-          'LP_NOT_LOCKED',
+          // Eight unrecognised codes first — exactly the shape RugCheck mints.
+          // Under the old code these consumed the whole budget of 5 and the
+          // HONEYPOT below was never even looked up.
+          'TOP_10_HOLDERS_HIGH_OWNERSHIP',
+          'LOW_AMOUNT_OF_LP_PROVIDERS',
+          'SINGLE_HOLDER_OWNERSHIP',
+          'COPYCAT_TOKEN',
+          'MUTABLE_ARBITRARY_FIELD',
+          'SOME_FUTURE_CODE_A',
+          'SOME_FUTURE_CODE_B',
+          'SOME_FUTURE_CODE_C',
+          'HONEYPOT',
         ],
       }),
     );
-    // Should include first 5 mapped flags, not the 6th or 7th
-    const flagObservations = result.observations; // no name/verified/liquidity lines
-    expect(flagObservations).toContain('This token may trap your funds');       // HONEYPOT_RISK
-    expect(flagObservations).toContain('Very high fees when buying/selling');    // HIGH_TAX
-    expect(flagObservations).toContain('Contract code can be changed by owner'); // PROXY_CONTRACT
-    expect(flagObservations).toContain("Contract code is hidden — can't be reviewed"); // UNVERIFIED_SOURCE
-    expect(flagObservations).toContain('Someone still controls this contract'); // OWNERSHIP_NOT_RENOUNCED
-    expect(flagObservations).not.toContain('Very little money backing this token'); // LOW_LIQUIDITY — 6th, should be cut
-    expect(flagObservations).not.toContain('Liquidity can be pulled at any time');  // LP_NOT_LOCKED — 7th, should be cut
+    expect(result.observations[0]).toBe('Confirmed honeypot — you may be unable to sell');
   });
 
-  // 9. Caps harm indicator observations at 3
-  it('caps harm indicator observations at 3', () => {
-    const result = mapIntelToObservations(
-      makeIntel({
-        harmIndicators: [
-          'HONEYPOT_RISK',
-          'HIGH_TAX',
-          'PROXY_CONTRACT',
-          'LOW_LIQUIDITY',
-        ],
-      }),
-    );
-    // Only first 3 harm indicators should be mapped
-    expect(result.observations).toContain('This token may trap your funds');
-    expect(result.observations).toContain('Very high fees when buying/selling');
-    expect(result.observations).toContain('Contract code can be changed by owner');
-    expect(result.observations).not.toContain('Very little money backing this token');
+  it('discloses the overflow instead of silently dropping it', () => {
+    const many = Array.from({ length: 14 }, (_, i) => `SYNTHETIC_CODE_${i}`);
+    const result = mapIntelToObservations(makeIntel({ riskFlags: many }));
+    expect(result.observations.some((o) => /more warning/u.test(o))).toBe(true);
   });
 
-  // 10. Skips unknown/unmapped flags without error
-  it('skips unknown flags without error', () => {
+  // 10. THE DEFECT ITSELF.
+  // WAS: it('skips unknown flags without error') with
+  //        expect(result.observations).toHaveLength(1)
+  // for the input ['TOTALLY_UNKNOWN_FLAG', 'HONEYPOT_RISK'] — i.e. the suite
+  // asserted that an unrecognised code MUST vanish. Since the backend's
+  // vocabulary is open (rugcheckService.normalizeRiskName mints codes from a
+  // vendor's free text) and the response sanitizer rewrites codes
+  // mid-identifier, "unrecognised" is the normal case, not the exception.
+  it('REGRESSION: an unrecognised code is rendered, not dropped', () => {
     const result = mapIntelToObservations(
       makeIntel({ riskFlags: ['TOTALLY_UNKNOWN_FLAG', 'HONEYPOT_RISK'] }),
     );
-    expect(result.observations).toHaveLength(1);
-    expect(result.observations).toContain('This token may trap your funds');
+    expect(result.observations).toHaveLength(2);
+    expect(result.observations).toContain('Totally unknown flag');
   });
 
-  // 11. Multiple flag observations in order
-  it('includes multiple flag observations in order', () => {
+  it('REGRESSION: a sanitizer-mangled code still renders readable text', () => {
+    // helpers.ts rewrites vendor tokens inside identifiers after scoring, so
+    // this is a value the Snap genuinely receives on the wire.
     const result = mapIntelToObservations(
-      makeIntel({ riskFlags: ['LOW_LIQUIDITY', 'LP_NOT_LOCKED'] }),
+      makeIntel({ riskFlags: ['intelligence provider_HIGH_RISK'] }),
     );
-    expect(result.observations[0]).toBe('Very little money backing this token');
-    expect(result.observations[1]).toBe('Liquidity can be pulled at any time');
+    expect(result.observations).toContain('Intelligence provider high risk');
   });
 
-  // 12. Does not duplicate flags that appear in both riskFlags and harmIndicators
+  // 11. Ordering — was insertion order, now severity order.
+  // WAS: expected observations[0]===LOW_LIQUIDITY, [1]===LP_NOT_LOCKED purely
+  // because that was the input order. The old comment claimed "most important
+  // first", which neither side implemented.
+  it('orders by severity, not by the order the backend happened to accumulate', () => {
+    const result = mapIntelToObservations(
+      makeIntel({ riskFlags: ['LOW_LIQUIDITY', 'LP_NOT_LOCKED', 'KNOWN_SCAM'] }),
+    );
+    expect(result.observations[0]).toBe('Reported as a known scam');
+    expect(result.observations[1]).toBe('Liquidity is not locked and can be withdrawn');
+    expect(result.observations[2]).toBe('Low liquidity backing this token');
+  });
+
+  // 12. Both arrays are still consumed.
   it('includes flags from both riskFlags and harmIndicators sections', () => {
     const result = mapIntelToObservations(
-      makeIntel({
-        riskFlags: ['HONEYPOT_RISK'],
-        harmIndicators: ['HIGH_TAX'],
-      }),
+      makeIntel({ riskFlags: ['HONEYPOT_RISK'], harmIndicators: ['HIGH_TAX'] }),
     );
-    // Both should appear
-    expect(result.observations).toContain('This token may trap your funds');
-    expect(result.observations).toContain('Very high fees when buying/selling');
+    expect(result.observations).toContain('Honeypot indicators present (not confirmed)');
+    expect(result.observations).toContain('Very high fees when buying or selling');
     expect(result.observations).toHaveLength(2);
+  });
+
+  it('de-duplicates provider synonyms for the same fact', () => {
+    // MINT_AUTHORITY_PRESENT (Birdeye/RugCheck) and HAS_MINT_AUTHORITY
+    // (Solscan) are the same fact. Two bullets read as two problems.
+    const result = mapIntelToObservations(
+      makeIntel({ riskFlags: ['MINT_AUTHORITY_PRESENT', 'HAS_MINT_AUTHORITY'] }),
+    );
+    expect(result.observations).toHaveLength(1);
+  });
+
+  // Rule A at the rendering layer.
+  it('RULE A: a provider outage is reported as reduced coverage, not as a finding', () => {
+    const result = mapIntelToObservations(
+      makeIntel({ riskFlags: ['_FALLBACK: connect ETIMEDOUT 1.2.3.4:443', 'NO_DATA_AVAILABLE'] }),
+    );
+    // It must not become a risk bullet...
+    expect(result.observations.some((o) => /ETIMEDOUT/u.test(o))).toBe(false);
+    expect(result.observations.some((o) => /fallback/iu.test(o))).toBe(false);
+    // ...and it must not vanish either, which would render an outage as a
+    // clean bill of health.
+    expect(result.observations.some((o) => /incomplete/u.test(o))).toBe(true);
+  });
+
+  it('RULE A: raw provider exception text never reaches the customer', () => {
+    const result = mapIntelToObservations(
+      makeIntel({ riskFlags: ['_FALLBACK: getaddrinfo ENOTFOUND api.internal.example'] }),
+    );
+    expect(JSON.stringify(result)).not.toContain('api.internal.example');
   });
 
   // 13. Returns riskSummary for DANGEROUS recommendation
@@ -193,12 +243,12 @@ describe('mapIntelToObservations', () => {
 describe('buildIntelReportUrl', () => {
   it('builds correct URL with default chain', () => {
     const url = buildIntelReportUrl('0xABC123');
-    expect(url).toBe('https://cryptoguardians.io/intel/0xABC123?chain=eth');
+    expect(url).toBe('https://cryptoguardians.io/intel/eth/0xABC123');
   });
 
   it('builds correct URL with specified chain', () => {
     const url = buildIntelReportUrl('0xDEF456', 'sol');
-    expect(url).toBe('https://cryptoguardians.io/intel/0xDEF456?chain=sol');
+    expect(url).toBe('https://cryptoguardians.io/intel/sol/0xDEF456');
   });
 });
 
@@ -208,13 +258,13 @@ describe('mapIntelToObservations (formal mode)', () => {
     jest.resetModules();
   });
 
-  it('maps HONEYPOT_RISK flag to formal observation text', async () => {
+  it('renders HONEYPOT_RISK in formal mode', async () => {
     jest.doMock('../src/copy', () => ({
       COPY_MODE: 'formal',
     }));
     const { mapIntelToObservations: mapFormal } = await import('../src/intelMapper');
     const result = mapFormal(makeIntel({ riskFlags: ['HONEYPOT_RISK'] }));
-    expect(result.observations).toContain('Honeypot risk detected in contract');
+    expect(result.observations).toContain('Honeypot indicators present (not confirmed)');
   });
 
   it('uses formal token identity line', async () => {

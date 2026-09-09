@@ -5,7 +5,12 @@
 /**
  * Risk level types returned by the analysis
  */
-export type RiskLevel = 'LOW' | 'HIGH' | 'CRITICAL';
+// MEDIUM was absent until Phase 6C, and its absence had teeth. The H1 hotfix
+// deliberately changed an inconclusive sell simulation from HIGH to MEDIUM —
+// "we could not find out" must not read as "the answer is bad". But the Snap
+// could not represent MEDIUM, and mapRiskLevel's `default:` sent it to HIGH,
+// so the hotfix was undone at this boundary. See index.tsx mapRiskLevel.
+export type RiskLevel = 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL';
 
 /**
  * Tradeability status types
@@ -86,19 +91,81 @@ export interface ScanBlocked {
   conversion: ConversionSignals | null;
 }
 
-/** Address is not a contract (EOA) */
-export interface ScanEoa {
-  type: 'eoa';
+/**
+ * The target is not a token contract.
+ *
+ * `addressClass` comes from the BACKEND, which is the only party that can
+ * answer it authoritatively — it holds the chain connection. The Snap must not
+ * re-derive this.
+ *
+ * The distinction matters because `eth_getCode !== '0x'` is NOT sufficient to
+ * call something a token contract. An EIP-7702 delegated EOA is an ordinary
+ * wallet that has set its code to `0xef0100 ‖ <address>`; it therefore HAS
+ * bytecode. Before the H1 backend hotfix such a wallet was run through ERC-20
+ * honeypot simulation, the sell simulation failed as it must for a wallet, and
+ * the customer was told their own smart wallet was a CONFIRMED honeypot.
+ */
+export interface ScanNonContract {
+  type: 'non-contract';
+  addressClass: 'eoa' | 'delegated-eoa' | 'unknown';
+  /** EIP-7702 delegation target, when the backend supplies it. */
+  delegatesTo?: string;
+  /** Backend-supplied explanation, safe to show. */
+  detail?: string;
 }
 
-/** Backend unavailable or other error */
+/**
+ * The analysis could not be completed. This is an OPERATIONAL state and must
+ * never be rendered as a security verdict in either direction — not HIGH
+ * ("dangerous"), and not LOW ("safe"). `kind` exists so the UI can be specific
+ * about what went wrong without ever implying something about the token.
+ */
 export interface ScanUnavailable {
   type: 'unavailable';
+  kind: 'timeout' | 'server-error' | 'network' | 'malformed' | 'analysis-unavailable';
+  reason?: string;
+}
+
+/** The target itself was rejected as malformed. Not a security verdict. */
+export interface ScanInvalidInput {
+  type: 'invalid-input';
   reason?: string;
 }
 
 /**
- * Union type for all possible scan outcomes.
- * The Snap uses this to determine which UI state to render.
+ * Union of every scan outcome. The six variants map one-to-one onto the six
+ * semantic categories the product requires be kept distinct:
+ *
+ *   success       → a completed analysis with evidence (the ONLY variant that
+ *                   may carry a security verdict)
+ *   non-contract  → not a token; nothing to say about token risk
+ *   blocked       → quota / paywall; a billing state, not a risk state
+ *   unavailable   → operational failure; we could not find out
+ *   invalid-input → the caller's target was malformed
+ *
+ * "Incomplete analysis" is deliberately NOT a variant: it is a property of a
+ * SUCCESSFUL response (the backend answered, but with thin coverage), so it is
+ * carried on the success path and surfaced by the renderer.
  */
-export type ScanOutcome = ScanSuccess | ScanBlocked | ScanEoa | ScanUnavailable;
+/**
+ * The target resolved to a liquidity pool whose underlying token could not be
+ * identified. The backend answers this with **HTTP 200** and
+ * `risk.level: 'UNKNOWN'` (scan.ts:1403-1415), which is why it needs its own
+ * outcome: routing on `response.ok` alone classified it as a successful
+ * analysis, and `mapRiskLevel('UNKNOWN')` then fabricated a HIGH verdict for
+ * an address the backend explicitly declined to assess.
+ */
+export interface ScanPoolUnresolved {
+  type: 'pool-unresolved';
+  poolId?: string;
+  chain?: string;
+  reason?: string;
+}
+
+export type ScanOutcome =
+  | ScanSuccess
+  | ScanBlocked
+  | ScanNonContract
+  | ScanUnavailable
+  | ScanInvalidInput
+  | ScanPoolUnresolved;
