@@ -124,7 +124,53 @@ discover any of it.
   after validation, or to refund on non-200 — a crypto-intel change, outside
   this candidate's authorised scope.
 
-## 7. Recommendation
+## 7. Three further findings from independent re-review
+
+Confirmed by Team D against source; I have not re-measured 3 or 4 live.
+
+**7.1 Outages bill the customer a scan, not just rejections.** Both
+`ANALYSIS_UNAVAILABLE` 503s (`scan.ts:1534`, `:2400`) sit *inside* the handler,
+downstream of the increment. So the Snap shows "Analysis Unavailable — this
+does not indicate a problem with the token" while silently spending one of ten.
+A user who hits a provider blip five times has lost half their lifetime
+allowance to our outage. This compounds §3 and is the same two-line ordering
+fix.
+
+**7.2 Shared-bucket false exhaustion — unfixable at the Snap boundary.** When
+another customer behind the same public IP and User-Agent has spent the ten,
+the 429 is byte-identical to a genuine paywall: `SCAN_LIMIT_REACHED`,
+`upgradeRequired: true`, `remainingLifetime: 0`. It IS truthfully exhausted —
+just not by this user. The disambiguation added in 1.1.4 cannot catch it,
+because there is nothing on the wire to catch. Impact is concentrated on IPv4:
+on carrier CGNAT a collision is a near-certainty, so the tenth Snap user on
+that carrier can be refused on their first ever scan. IPv6 /64 subscribers and
+home IPv4 are effectively safe. Ten scans is a per-household allowance being
+enforced per-carrier.
+
+**7.3 `ANON_ID_SECRET` drift silently re-creates the Phase 6B outage.** The
+gateway mints a signed anonymous id and crypto-intel verifies it
+(`scanRateLimiter.ts:522-531`). If the two services' secrets diverge,
+verification fails and the request falls through to crypto-intel's own
+`buildAnonymousId(req)`. Over the loopback hop `req.ip` is always `127.0.0.1`
+and the User-Agent is undici's default `node`, because crypto-intel does not
+set `trust proxy` — so **every user on the platform collapses into the single
+bucket `HMAC("127.0.0.1|node")`**. That is exactly the identity collapse that
+produced 99.7% 429s in Phase 6B, re-armed by a config drift, and it degrades
+with nothing but a `console.warn` and an `anon_id_signature_invalid` counter.
+This is the highest-severity item in this document. It is a platform item, not
+a Snap item, and it wants an alert on that counter plus a deploy-time assertion
+that both services derive the same secret.
+
+**7.4 The "lifetime" counter is not a lifetime.** The identity is an HMAC over
+`ipua|<ip>|<user-agent>`, so any User-Agent change yields a fresh 10-scan pool.
+Benignly, every browser auto-update silently grants every Snap user ten more
+scans. Adversarially, the signed-anon-id design exists to stop a client
+rotating its identifier to defeat free-tier limits — signing prevents forgery,
+but the input is the client's own User-Agent, so rotating that achieves the
+same thing. Free-tier limits should not be treated as revenue protection until
+this is addressed. Not exercised against production, deliberately.
+
+## 8. Recommendation
 
 Neither remaining item is caused by 1.1.4, and 1.1.4 does not misrepresent
 either one to the customer any more. They are platform defects that should be
