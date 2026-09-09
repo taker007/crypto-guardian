@@ -22,8 +22,8 @@ Codes covered: **66**. Rendering nothing: **0**.
 | `DELAYED_RUG_CAPABILITY` | CONTROL_RISK | HIGH | curated | Contract retains the ability to rug later |
 | `ELITE_DEV_DUMP` | MALICIOUS_CRITICAL | CRITICAL | curated | Developer wallet is dumping supply |
 | `ELITE_LIQUIDITY_CRITICAL` | MALICIOUS_CRITICAL | CRITICAL | curated | Liquidity is critically low |
-| `ELITE_SMART_MONEY_EXIT` | INFORMATIONAL | CRITICAL | derived | Elite smart money exit |
-| `ELITE_SOCIAL_ABANDONED` | INFORMATIONAL | CRITICAL | derived | Elite social abandoned |
+| `ELITE_SMART_MONEY_EXIT` | INFORMATIONAL | LOW | curated | Smart-money wallets have exited this token |
+| `ELITE_SOCIAL_ABANDONED` | INFORMATIONAL | LOW | curated | Project social channels look abandoned |
 | `ELITE_TREASURY_DRAIN` | MALICIOUS_CRITICAL | CRITICAL | curated | Project treasury is being drained |
 | `EXTERNAL_CALL` | CONTROL_RISK | HIGH | curated | Contract makes external calls |
 | `EXTREMELY_LOW_LIQUIDITY` | (unregistered) | MEDIUM | curated | Almost no liquidity backing this token |
@@ -40,20 +40,20 @@ Codes covered: **66**. Rendering nothing: **0**.
 | `HIGH_HOLDER_CONCENTRATION` | MARKET_RISK | MEDIUM | curated | A few wallets hold most of the supply |
 | `HIGH_SELL_TAX` | MARKET_RISK | MEDIUM | curated | Very high fee when selling |
 | `HIGH_TAX` | MARKET_RISK | MEDIUM | curated | Very high fees when buying or selling |
-| `HIGH_TOKEN_DIVERSITY` | (unregistered) | MEDIUM | derived | High token diversity |
+| `HIGH_TOKEN_DIVERSITY` | (unregistered) | INFO | curated | Creator wallet holds a wide range of tokens |
 | `HONEYPOT` | MALICIOUS_CRITICAL | CRITICAL | curated | Confirmed honeypot — you may be unable to sell |
 | `HONEYPOT_RISK` | MARKET_RISK | MEDIUM | curated | Honeypot indicators present (not confirmed) |
 | `KNOWN_SCAM` | MALICIOUS_CRITICAL | CRITICAL | curated | Reported as a known scam |
 | `KNOWN_SCAM_TOKEN` | MALICIOUS_CRITICAL | CRITICAL | curated | Reported as a known scam token |
 | `KNOWN_THREAT` | (unregistered) | MEDIUM | curated | Matches a known threat pattern |
 | `LOW_LIQUIDITY` | MARKET_RISK | MEDIUM | curated | Low liquidity backing this token |
-| `LOW_VALUE_WALLET` | (unregistered) | MEDIUM | derived | Low value wallet |
-| `LP_NOT_LOCKED` | MARKET_RISK | HIGH | curated | Liquidity is not locked and can be withdrawn |
+| `LOW_VALUE_WALLET` | (unregistered) | INFO | curated | Creator wallet holds a small portfolio |
+| `LP_NOT_LOCKED` | MARKET_RISK | MEDIUM | curated | Liquidity is not locked and can be withdrawn |
 | `MALICIOUS` | MALICIOUS_CRITICAL | CRITICAL | curated | Flagged as malicious |
 | `MALICIOUS_ADDRESS` | MALICIOUS_CRITICAL | CRITICAL | curated | Address is flagged as malicious |
 | `MINT_AUTHORITY_PRESENT` | CONTROL_RISK | HIGH | curated | Owner can create more tokens at any time |
 | `MODIFIABLE_TAX` | CONTROL_RISK | HIGH | curated | Trading tax can be changed at any time |
-| `MULTI_CHAIN_ACTIVE` | (unregistered) | MEDIUM | derived | Multi chain active |
+| `MULTI_CHAIN_ACTIVE` | (unregistered) | INFO | curated | Creator wallet is active on several chains |
 | `MUTABLE_METADATA` | INFORMATIONAL | LOW | curated | Token metadata can still be changed |
 | `NEW_TOKEN` | (unregistered) | LOW | curated | Token is new |
 | `NO_DATA_AVAILABLE` | (unregistered) | — | diagnostic | reported as reduced coverage (Rule A) |
@@ -66,7 +66,7 @@ Codes covered: **66**. Rendering nothing: **0**.
 | `SANCTIONED` | MALICIOUS_CRITICAL | CRITICAL | curated | Address appears on a sanctions list |
 | `SELF_DESTRUCT` | MALICIOUS_CRITICAL | CRITICAL | curated | Contract can destroy itself |
 | `SIMULATION_FAILED` | MARKET_RISK | MEDIUM | derived | Simulation failed |
-| `SMART_MONEY` | (unregistered) | MEDIUM | derived | Smart money |
+| `SMART_MONEY` | (unregistered) | INFO | curated | Creator wallet is associated with experienced traders |
 | `STEALING_ATTACK` | MALICIOUS_CRITICAL | CRITICAL | curated | Associated with theft activity |
 | `SUSPICIOUS_BUY_SELL_RATIO` | (unregistered) | MEDIUM | curated | Buying and selling activity look imbalanced |
 | `SUSPICIOUS_CONTRACT` | MARKET_RISK | MEDIUM | curated | Contract has suspicious characteristics |
@@ -76,5 +76,5 @@ Codes covered: **66**. Rendering nothing: **0**.
 | `VERY_FEW_HOLDERS` | MARKET_RISK | MEDIUM | curated | Almost nobody holds this token |
 | `VERY_FEW_TRANSACTIONS` | (unregistered) | MEDIUM | curated | Very few transactions recorded |
 | `VERY_NEW_TOKEN` | (unregistered) | MEDIUM | curated | Token was created very recently |
-| `WHALE_WALLET` | (unregistered) | MEDIUM | derived | Whale wallet |
+| `WHALE_WALLET` | (unregistered) | INFO | curated | Creator wallet holds a large portfolio |
 | `_FALLBACK_DATA_UNAVAILABLE` | (unregistered) | — | diagnostic | reported as reduced coverage (Rule A) |

@@ -151,12 +151,17 @@ describe('mapIntelToObservations', () => {
   // because that was the input order. The old comment claimed "most important
   // first", which neither side implemented.
   it('orders by severity, not by the order the backend happened to accumulate', () => {
+    // Codes chosen so the three backend categories are distinct:
+    // TOKEN_2022 = INFORMATIONAL, LOW_LIQUIDITY = MARKET_RISK,
+    // HIDDEN_OWNER = CONTROL_RISK, KNOWN_SCAM = MALICIOUS_CRITICAL.
+    // Input order is deliberately the exact reverse of severity order.
     const result = mapIntelToObservations(
-      makeIntel({ riskFlags: ['LOW_LIQUIDITY', 'LP_NOT_LOCKED', 'KNOWN_SCAM'] }),
+      makeIntel({ riskFlags: ['TOKEN_2022', 'LOW_LIQUIDITY', 'HIDDEN_OWNER', 'KNOWN_SCAM'] }),
     );
     expect(result.observations[0]).toBe('Reported as a known scam');
-    expect(result.observations[1]).toBe('Liquidity is not locked and can be withdrawn');
+    expect(result.observations[1]).toBe('Contract has a hidden owner');
     expect(result.observations[2]).toBe('Low liquidity backing this token');
+    expect(result.observations[3]).toBe('Uses the Token-2022 program, which adds extra features');
   });
 
   // 12. Both arrays are still consumed.

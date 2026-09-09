@@ -129,13 +129,18 @@ const HIGH: Record<string, string> = {
   FREEZE_AUTHORITY_PRESENT: 'Owner can freeze your tokens',
   HAS_MINT_AUTHORITY: 'Owner can create more tokens at any time',
   HAS_FREEZE_AUTHORITY: 'Owner can freeze your tokens',
-  LP_NOT_LOCKED: 'Liquidity is not locked and can be withdrawn',
   DELAYED_RUG_CAPABILITY: 'Contract retains the ability to rug later',
   PVM_LIQUIDITY_DRAINING: 'Liquidity is draining',
 };
 
 /** Market conditions and reputational signals. Backend MARKET_RISK, weight 25. */
 const MEDIUM: Record<string, string> = {
+  // Backend category is MARKET_RISK, though with a weight override of 40
+  // (risk-tiers.ts:245) that places it above other market signals. Ranked
+  // Medium here to match the CATEGORY, because the Snap must not disagree
+  // with the risk engine about severity; the override affects scoring, which
+  // is the backend's job, not the rendering order, which is this module's.
+  LP_NOT_LOCKED: 'Liquidity is not locked and can be withdrawn',
   HONEYPOT_RISK: 'Honeypot indicators present (not confirmed)',
   HIGH_TAX: 'Very high fees when buying or selling',
   HIGH_BUY_TAX: 'Very high fee when buying',
@@ -157,6 +162,13 @@ const MEDIUM: Record<string, string> = {
 };
 
 const LOW: Record<string, string> = {
+  // Backend classifies these INFORMATIONAL (weight 5). They are listed
+  // explicitly so the ELITE_ prefix family below cannot escalate them: the
+  // family exists to catch codes we have not seen, not to overrule the
+  // backend on codes it has already classified. Caught by the
+  // never-exceed-backend-severity assertion in the contract test.
+  ELITE_SMART_MONEY_EXIT: 'Smart-money wallets have exited this token',
+  ELITE_SOCIAL_ABANDONED: 'Project social channels look abandoned',
   NEW_TOKEN: 'Token is new',
   FEW_HOLDERS: 'Relatively few holders',
   MUTABLE_METADATA: 'Token metadata can still be changed',
@@ -164,6 +176,18 @@ const LOW: Record<string, string> = {
 
 const INFORMATIONAL: Record<string, string> = {
   TOKEN_2022: 'Uses the Token-2022 program, which adds extra features',
+  // DeBank wallet-profile signals. These are NEUTRAL OR POSITIVE facts about
+  // a creator wallet, not risks — `SMART_MONEY` and `WHALE_WALLET` in
+  // particular would read as accusations if humanised into a risk bullet.
+  // They are currently unreachable (the DeBank call is gated on
+  // `options.creatorAddress`, which no `analyzeFast` call site passes), but
+  // they are one wiring change away from being live, and neither the backend
+  // registry nor the old Snap table would have stopped them scoring as risk.
+  SMART_MONEY: 'Creator wallet is associated with experienced traders',
+  WHALE_WALLET: 'Creator wallet holds a large portfolio',
+  MULTI_CHAIN_ACTIVE: 'Creator wallet is active on several chains',
+  HIGH_TOKEN_DIVERSITY: 'Creator wallet holds a wide range of tokens',
+  LOW_VALUE_WALLET: 'Creator wallet holds a small portfolio',
 };
 
 /**
@@ -171,10 +195,17 @@ const INFORMATIONAL: Record<string, string> = {
  * any table can track them, so a family is ranked as a whole and the specific
  * code is humanised. Ordered longest-prefix-first.
  */
+// Severities here match the backend's own SIGNAL_CATEGORY_MAP for the
+// registered members of each family, and the contract test asserts that this
+// module never ranks a code HIGHER than the backend does. An earlier cut had
+// DEPLOYER_ and LP_ at High while the backend classifies them MARKET_RISK,
+// and ELITE_ at Critical including ELITE_SMART_MONEY_EXIT, which the backend
+// classifies INFORMATIONAL. Both were silent disagreements with the risk
+// engine, in the direction of over-accusation.
 const FAMILIES: { prefix: string; severity: Severity }[] = [
   { prefix: 'ELITE_', severity: Severity.Critical },
-  { prefix: 'DEPLOYER_', severity: Severity.High },
-  { prefix: 'LP_', severity: Severity.High },
+  { prefix: 'DEPLOYER_', severity: Severity.Medium },
+  { prefix: 'LP_', severity: Severity.Medium },
   { prefix: 'LAUNCH_', severity: Severity.Medium },
   { prefix: 'PVM_', severity: Severity.Medium },
   { prefix: 'WMM_', severity: Severity.Medium },

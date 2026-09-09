@@ -96,6 +96,33 @@ describe('taxonomy contract · severity agrees with the backend', () => {
     },
   );
 
+  it('never ranks a code HIGHER than the backend does', () => {
+    // THE GENERAL GUARD. The specific assertion above catches under-ranking;
+    // this catches over-ranking, which is the same failure inverted and just
+    // as dishonest — asserting more than the evidence supports.
+    //
+    // It caught a real one: the ELITE_ prefix family ranked
+    // ELITE_SMART_MONEY_EXIT as Critical, while the backend classifies it
+    // INFORMATIONAL at weight 5.
+    const CEILING: Record<string, number> = {
+      MALICIOUS_CRITICAL: Severity.Critical,
+      CONTROL_RISK: Severity.High,
+      MARKET_RISK: Severity.Medium,
+      INFORMATIONAL: Severity.Low,
+    };
+    const overRanked: string[] = [];
+    for (const [code, category] of Object.entries(snapshot.categories)) {
+      const ceiling = CEILING[category];
+      if (ceiling === undefined) continue;
+      const actual = classifySignal(code);
+      if (actual.kind === 'diagnostic') continue;
+      if (actual.severity > ceiling) {
+        overRanked.push(`${code}: backend ${category}, snap ${actual.severity} > ${ceiling}`);
+      }
+    }
+    expect(overRanked).toEqual([]);
+  });
+
   it('does NOT rank a deliberately-downgraded code as critical', () => {
     // Negative control. The backend downgrades these on purpose:
     // HONEYPOT_RISK is a heuristic, SIMULATION_FAILED is inconclusive
