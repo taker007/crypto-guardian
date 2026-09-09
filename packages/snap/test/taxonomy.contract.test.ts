@@ -160,8 +160,6 @@ describe('taxonomy contract · Rule A at the boundary', () => {
       '_FALLBACK: connect ETIMEDOUT',
       '_FALLBACK_DATA_UNAVAILABLE',
       'NO_DATA_AVAILABLE',
-      'UNKNOWN_DANGER',
-      'UNKNOWN_WARNING',
     ]) {
       expect(classifySignal(d).kind).toBe('diagnostic');
     }
@@ -172,6 +170,60 @@ describe('taxonomy contract · Rule A at the boundary', () => {
     expect(result.observations.some((o) => /boom|fallback/iu.test(o))).toBe(false);
     // ...but not silence either.
     expect(result.observations.some((o) => /incomplete/u.test(o))).toBe(true);
+  });
+});
+
+describe('taxonomy contract · a missing label is not a missing answer', () => {
+  // REGRESSION. The first cut of taxonomy.ts classified these as provider
+  // outages because the names look like "we don't know". They are the
+  // opposite: rugcheckService.ts:80-84 emits them when RugCheck DID answer
+  // and DID report a risk, and only `r.name` was empty. Treating them as
+  // outages erased a danger-level finding and replaced it with a false claim
+  // that a provider had not responded — Rule A violated in the reassuring
+  // direction. The test that used to live here asserted the defect.
+  it.each(['UNKNOWN_DANGER', 'UNKNOWN_WARNING'])('%s is a real finding, not an outage', (code) => {
+    const c = classifySignal(code);
+    expect(c.kind).toBe('security');
+    expect(c.text.length).toBeGreaterThan(0);
+    const result = mapIntelToObservations(intel({ riskFlags: [code] }));
+    expect(result.observations).toContain(c.text);
+    // And it must NOT claim a source failed to respond.
+    expect(result.observations.some((o) => /didn't respond|did not respond|incomplete/u.test(o))).toBe(
+      false,
+    );
+  });
+
+  it('SIMULATION_FAILED states uncertainty without accusing the token', () => {
+    // The backend keeps this MARKET_RISK while annotating it "inconclusive,
+    // not malicious" (risk-tiers.ts:44). Unmapped, it humanised to the bare
+    // words "Simulation failed", which reads as a finding against the token.
+    const text = classifySignal('SIMULATION_FAILED').text;
+    expect(text).not.toBe('Simulation failed');
+    expect(text).toMatch(/could not be completed/u);
+  });
+
+  it('internal module acronyms never reach the customer', () => {
+    // PVM = Project Viability Module, WMM = Website Monitoring Module.
+    for (const code of [
+      'PVM_WEBSITE_DOWN',
+      'PVM_SOCIALS_DEAD',
+      'PVM_PRICE_CRASHED',
+      'PVM_VOLUME_COLLAPSED',
+      'PVM_TX_DEAD',
+      'WMM_DOMAIN_PARKED',
+      'WMM_DOMAIN_EXPIRED',
+      'WMM_WEBSITE_OFFLINE',
+      'WMM_WEBSITE_INVALID',
+    ]) {
+      const c = classifySignal(code);
+      expect(c.derived).toBe(false);
+      expect(c.text).not.toMatch(/\b(pvm|wmm)\b/iu);
+    }
+  });
+
+  it('an empty entry does not invent an outage', () => {
+    const result = mapIntelToObservations(intel({ riskFlags: [''] }));
+    expect(result.observations).toEqual([]);
   });
 });
 

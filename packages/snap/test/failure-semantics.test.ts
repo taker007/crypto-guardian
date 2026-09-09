@@ -79,6 +79,64 @@ describe('failure semantics · HTTP 200 is not a synonym for "verdict available"
   });
 });
 
+describe('failure semantics · shapes found by live production capture', () => {
+  // Every case below was captured from production crypto-intel bd4f6b6 during
+  // cross-repository integration proof, or enumerated from its return sites.
+
+  it('an unsupported chain 400 carries NO code, and is caller error', async () => {
+    // scan.ts:1354 — note the absence of `code`, so the NOT_A_TOKEN_CONTRACT
+    // branch must not claim it.
+    mockResponse(400, { error: 'Bad Request', message: 'Unsupported chain. Supported: eth, bnb, …' });
+    expect((await fetchRiskFromCryptoIntel('0xabc', 'zzz')).type).toBe('invalid-input');
+  });
+
+  it('a 503 with no code is still an outage, not a verdict', async () => {
+    // scan.ts:1440 — RPC not configured. No `code`, no `analysisStatus`.
+    mockResponse(503, { error: 'Service Unavailable', message: 'RPC not configured for chain' });
+    expect((await fetchRiskFromCryptoIntel('0xabc', 'eth')).type).toBe('unavailable');
+  });
+
+  it('a CACHE HIT is a normal success', async () => {
+    // scan.ts:1499 returns the cached body with cache:{hit:true}.
+    mockResponse(200, {
+      risk: { level: 'LOW', tradeability: 'VERIFIED', warnings: [] },
+      cache: { hit: true },
+    });
+    expect((await fetchRiskFromCryptoIntel('0xabc', 'eth')).type).toBe('success');
+  });
+
+  it('an HTML error page (e.g. from the CDN) is an outage, not a verdict', async () => {
+    (globalThis as Record<string, unknown>).fetch = jest.fn(async () => ({
+      ok: false,
+      status: 403,
+      json: async () => {
+        throw new Error('Unexpected token < in JSON');
+      },
+    }));
+    expect((await fetchRiskFromCryptoIntel('0xabc', 'eth')).type).toBe('unavailable');
+  });
+
+  it("a production body with the hardening middleware's fields still parses", async () => {
+    // scanResponseHardening.ts:157-163 attaches these to every 2xx.
+    mockResponse(200, {
+      risk: { level: 'LOW', tradeability: 'VERIFIED', warnings: [] },
+      apiVersion: '1.0',
+      minSupportedClient: '2.0.0',
+      compat: { minSupportedClient: '2.0.0' },
+      advisory: { verifiedSafeAsset: true },
+    });
+    expect((await fetchRiskFromCryptoIntel('0xabc', 'eth')).type).toBe('success');
+  });
+
+  it("REGRESSION: applySafeDefaults' UNKNOWN carries no reportStatus and must still be caught", async () => {
+    // scanResponseHardening.ts:168 injects risk.level='UNKNOWN' when level is
+    // null. Unlike POOL_ID_UNRESOLVED it has NO reportStatus marker, so only
+    // the positive verdict-level test catches it.
+    mockResponse(200, { risk: { level: 'UNKNOWN', tradeability: 'UNVERIFIED', warnings: [] } });
+    expect((await fetchRiskFromCryptoIntel('0xabc', 'eth')).type).toBe('unavailable');
+  });
+});
+
 describe('failure semantics · Rule B, an EOA is not a token contract', () => {
   it('a delegated EOA is reported as a wallet, with its delegation target', async () => {
     // The exact production shape from the H1 incident.
@@ -187,8 +245,51 @@ describe('failure semantics · Rule A, an outage is not a verdict', () => {
     }
   });
 
-  it('429 is a quota state, distinct from an outage', async () => {
-    mockResponse(429, { usage: { tier: 'FREE' }, conversion: { stage: 'BLOCKED' } });
+  it('CONTROL: a genuine paywall is still a quota state', async () => {
+    mockResponse(429, {
+      error: 'SCAN_LIMIT_REACHED',
+      upgradeRequired: true,
+      usage: { tier: 'FREE', remainingLifetime: 0 },
+      conversion: { stage: 'BLOCKED', hardBlock: true },
+    });
     expect((await fetchRiskFromCryptoIntel('0xabc', 'eth')).type).toBe('blocked');
+  });
+
+  it('REGRESSION: Redis being down is not "you have used your free scans"', async () => {
+    // crypto-intel scanRateLimiter.ts:580,685 answers 429 via
+    // paywallResponse(req, res, 0, 0, 'SERVICE_UNAVAILABLE') when Redis is
+    // unreachable. The user has consumed nothing. The shipped Snap showed
+    // "Scan Limit Reached — You have used your available free scans" with a
+    // signup CTA. Rule A, aimed at the billing state.
+    mockResponse(429, {
+      error: 'SERVICE_UNAVAILABLE',
+      message: 'Scan service temporarily unavailable',
+      upgradeRequired: false,
+      usage: { tier: 'FREE', totalScans: 0, remainingLifetime: 10 },
+    });
+    const outcome = await fetchRiskFromCryptoIntel('0xabc', 'eth');
+    expect(outcome).toMatchObject({ type: 'unavailable', kind: 'rate-limited' });
+    expect(outcome.type).not.toBe('blocked');
+  });
+
+  it('REGRESSION: a 60-second IP limit is not a permanent paywall', async () => {
+    // snap-platform gateway redis-rate-limit.ts:90. No usage block at all.
+    // The correct advice is "wait a minute", not "buy a subscription".
+    mockResponse(429, {
+      error: 'Rate limit exceeded',
+      code: 'RATE_LIMITED',
+      retryAfterSeconds: 60,
+    });
+    const outcome = await fetchRiskFromCryptoIntel('0xabc', 'eth');
+    expect(outcome).toMatchObject({
+      type: 'unavailable',
+      kind: 'rate-limited',
+      retryAfterSeconds: 60,
+    });
+  });
+
+  it('a 429 that still has lifetime scans left is not a paywall', async () => {
+    mockResponse(429, { usage: { tier: 'FREE', remainingLifetime: 4 } });
+    expect((await fetchRiskFromCryptoIntel('0xabc', 'eth')).type).toBe('unavailable');
   });
 });

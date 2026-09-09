@@ -63,6 +63,9 @@ export const copy = {
     // Blocked / paywall (scan limit reached)
     blockedHeadline: "Scan Limit Reached",
     blockedBody: "You have used your available free scans.",
+    blockedDailyResumes: "A small number of free scans become available again each day.",
+    blockedPaidHint:
+      "If you have a paid plan, sign in at cryptoguardians.io — the Snap does not send your wallet address, so it cannot see your subscription.",
     blockedCtaAnonymous: "Continue with email to keep scanning.",
     blockedCtaAuthenticated: "Upgrade for unlimited transaction protection.",
     blockedCtaLink: "Manage your account at cryptoguardians.io",
@@ -118,6 +121,9 @@ export const copy = {
     // Blocked / paywall
     blockedHeadline: "You've used your free scans",
     blockedBody: "Your free scans are used up for now.",
+    blockedDailyResumes: "A few free scans come back each day.",
+    blockedPaidHint:
+      "Already paying? Sign in at cryptoguardians.io — the Snap doesn't send your wallet address, so it can't see your plan.",
     blockedCtaAnonymous: "Sign up with email to keep scanning.",
     blockedCtaAuthenticated: "Upgrade for unlimited protection.",
     blockedCtaLink: "Manage your account at cryptoguardians.io",

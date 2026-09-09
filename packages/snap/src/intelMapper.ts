@@ -71,9 +71,22 @@ function buildRiskSummary(intel: IntelEnrichment): string {
       : `This token has some risk indicators${flagCount > 0 ? ` (${flagCount} found)` : ''}. Review carefully before interacting.`;
   }
 
-  return COPY_MODE === 'formal'
-    ? 'No major risk indicators detected based on available intelligence sources.'
-    : 'No major risk indicators detected based on available intelligence sources.';
+  // The third branch used to return "No major risk indicators detected…"
+  // unconditionally, ignoring flagCount entirely. That was consistent before
+  // Phase 6C only by accident: unrecognised codes were silently dropped, so a
+  // low score usually meant an empty bullet list too. Now that every code
+  // renders, this sentence could sit directly above four risk bullets.
+  if (flagCount > 0) {
+    return COPY_MODE === 'formal'
+      ? `No high-severity indicators were detected, though ${flagCount} lower-severity observation${
+          flagCount === 1 ? '' : 's'
+        } are listed below.`
+      : `Nothing severe found, but ${flagCount} thing${
+          flagCount === 1 ? '' : 's'
+        } worth reading are listed below.`;
+  }
+
+  return 'No major risk indicators detected based on available intelligence sources.';
 }
 
 /**

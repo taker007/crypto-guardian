@@ -37,7 +37,8 @@ export interface IntelEnrichment {
   creatorAddress: string | null;
   sourcesAvailable: number;
   sourcesTotal: number;
-  sourceNames: string[];      // e.g. ['GoPlus', 'DexScreener', 'Birdeye', 'Honeypot.is', 'TokenSniffer']
+  /** Removed from /api/scan by commit f950349; never present on this path. */
+  sourceNames?: string[];      // e.g. ['GoPlus', 'DexScreener', 'Birdeye', 'Honeypot.is', 'TokenSniffer']
   reportStatus?: 'READY' | 'PROCESSING' | 'FAILED';
 }
 
@@ -99,9 +100,11 @@ export async function fetchRiskFromCryptoIntel(
   tokenAddress: string,
   chainId: string = 'eth',
 ): Promise<ScanOutcome> {
+  let pendingTimeout: ReturnType<typeof setTimeout> | undefined;
   try {
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), TIMEOUT_MS);
+    pendingTimeout = timeoutId;
 
     const response = await fetch(SCAN_API_URL, {
       method: 'POST',
@@ -115,9 +118,45 @@ export async function fetchRiskFromCryptoIntel(
     // ── 429: Rate limit / usage limit reached ───────────────────────────
     if (response.status === 429) {
       const body = await response.json().catch(() => ({}));
+
+      // A 429 IS NOT AUTOMATICALLY A QUOTA STATE.
+      //
+      // Two failure paths answer 429 without the user having consumed
+      // anything, and both previously rendered "Scan Limit Reached — You have
+      // used your available free scans" with a signup CTA:
+      //
+      //   1. crypto-intel scanRateLimiter.ts:580,685 calls
+      //      paywallResponse(req, res, 0, 0, 'SERVICE_UNAVAILABLE') when REDIS
+      //      IS UNREACHABLE. Body carries upgradeRequired:false and
+      //      usage.remainingLifetime:10 — the user has used zero scans.
+      //   2. The snap-platform gateway's per-IP limiter
+      //      (redis-rate-limit.ts:90) answers code 'RATE_LIMITED' with
+      //      retryAfterSeconds:60 and no usage block at all. The correct
+      //      advice is "wait a minute", not "buy a subscription".
+      //
+      // This is the same Rule A error the rest of this release removes, aimed
+      // at the billing state instead of the risk state: an outage presented as
+      // a fact about the user. The backend hands us the disambiguators; the
+      // previous code discarded them.
+      const usage = body.usage ?? null;
+      const remaining = usage?.remainingLifetime;
+      const isTransient =
+        body.code === 'RATE_LIMITED' ||
+        body.upgradeRequired === false ||
+        (typeof remaining === 'number' && remaining > 0);
+
+      if (isTransient) {
+        const retry = Number(body.retryAfterSeconds ?? response.headers?.get?.('Retry-After'));
+        return {
+          type: 'unavailable',
+          kind: 'rate-limited',
+          ...(Number.isFinite(retry) && retry > 0 ? { retryAfterSeconds: retry } : {}),
+        };
+      }
+
       return {
         type: 'blocked',
-        usage: body.usage ?? null,
+        usage,
         conversion: body.conversion ?? null,
       };
     }
@@ -250,6 +289,9 @@ export async function fetchRiskFromCryptoIntel(
       conversion: raw.conversion ?? null,
     };
   } catch (err: unknown) {
+    // The abort timer is cleared on every early return above, but was leaked
+    // on the reject path — an 8s handle left pending inside a SES compartment.
+    clearTimeout(pendingTimeout);
     const isAbort = err instanceof Error && err.name === 'AbortError';
     return {
       type: 'unavailable',

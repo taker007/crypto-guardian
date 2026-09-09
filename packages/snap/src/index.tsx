@@ -1,7 +1,13 @@
 import type { OnRpcRequestHandler, OnTransactionHandler } from '@metamask/snaps-sdk';
 import { Box, Text, Bold, Divider, Heading, Row, Link } from '@metamask/snaps-sdk/jsx';
 
-import type { RiskLevel, Tradeability, TokenAnalysis, ConversionSignals } from './types';
+import type {
+  RiskLevel,
+  Tradeability,
+  TokenAnalysis,
+  ConversionSignals,
+  UsageSignals,
+} from './types';
 import { getCopy, getDynamicCopy, COPY_MODE } from './copy';
 import { fetchRiskFromCryptoIntel } from './backend';
 import type { ScanResponse } from './backend';
@@ -97,9 +103,34 @@ function mapScanToAnalysis(scan: ScanResponse): TokenAnalysis {
 // BLOCKED STATE — shown when user has exhausted free scans
 // =============================================================================
 
-function renderBlockedState(conversion: ConversionSignals | null) {
+/**
+ * The quota screen. Measured against production crypto-intel bd4f6b6 during
+ * Phase 6C, because the previous copy — "You have used your available free
+ * scans." — was true but materially incomplete in two ways:
+ *
+ *  1. IT IMPLIES A DEAD END. The free allowance is 10 lifetime scans
+ *     (scan:lifetime:<id>, no TTL) and then TWO PER DAY, indefinitely
+ *     (scan:daily:<id>:<date>, 86400s TTL). Proven live: after the tenth scan
+ *     the response header flips to `X-RateLimit-Phase: daily` and two more
+ *     succeed. Telling a customer they are simply out of scans, with a signup
+ *     link, misstates their actual position.
+ *
+ *  2. IT MISLEADS PAYING CUSTOMERS. PRO and ELITE bypass the quota entirely
+ *     (scanRateLimiter.ts:565-566) — but only when the backend can resolve a
+ *     tier, which needs a wallet header or a session cookie. The Snap sends
+ *     NEITHER to /api/scan, deliberately: that is the B-2 identity separation
+ *     and the basis of the "no account address is sent" privacy claim. So a
+ *     paying customer is served as anonymous FREE and told they have used
+ *     their free scans. The Snap cannot fix that alone; it can stop being
+ *     silently wrong about it.
+ */
+function renderBlockedState(
+  conversion: ConversionSignals | null,
+  usage: UsageSignals | null,
+) {
   const c = getCopy();
   const isAnon = conversion?.isAnonymous ?? true;
+  const dailyResumes = (usage?.remainingLifetime ?? null) === 0;
 
   return (
     <Box>
@@ -107,6 +138,10 @@ function renderBlockedState(conversion: ConversionSignals | null) {
       <Divider />
 
       <Text>{c.blockedBody}</Text>
+
+      {dailyResumes && <Text>{c.blockedDailyResumes}</Text>}
+
+      <Text>{c.blockedPaidHint}</Text>
 
       <Divider />
 
@@ -254,12 +289,20 @@ function renderPoolUnresolvedState(outcome: { poolId?: string; chain?: string; r
 }
 
 function renderUnavailableState(
-  kind?: 'timeout' | 'server-error' | 'network' | 'malformed' | 'analysis-unavailable',
+  kind?:
+    | 'timeout'
+    | 'server-error'
+    | 'network'
+    | 'malformed'
+    | 'analysis-unavailable'
+    | 'rate-limited',
 ) {
   const c = getCopy();
 
   const body =
-    kind === 'timeout'
+    kind === 'rate-limited'
+      ? 'We are receiving too many requests right now. This is not a limit on your account — please try again in a moment.'
+      : kind === 'timeout'
       ? 'The analysis took too long to complete. This does not indicate a problem with the token.'
       : kind === 'network'
         ? 'We could not reach the analysis service. This does not indicate a problem with the token.'
@@ -382,7 +425,12 @@ function renderAnalysis(analysis: TokenAnalysis, conversion: ConversionSignals |
           <Divider />
           <Text><Bold>{c.sectionIntelObservations}</Bold></Text>
           {analysis.intelObservations.map((obs, _index) => (
-            <Text key={`intel-${obs.substring(0, 10)}`}>• {obs}</Text>
+            // Keyed by index, not by a 10-character prefix: the curated
+            // vocabulary now contains several observations sharing one —
+            // "Very high fee when buying" / "…when selling" / "Very high fees
+            // when buying or selling" all begin "Very high ". Collisions were
+            // a latent duplicate-key bug that grew with the table.
+            <Text key={`intel-${String(index)}`}>• {obs}</Text>
           ))}
         </Box>
       )}
@@ -544,7 +592,7 @@ export const onRpcRequest: OnRpcRequestHandler = async ({
       let content;
       switch (outcome.type) {
         case 'blocked':
-          content = renderBlockedState(outcome.conversion);
+          content = renderBlockedState(outcome.conversion, outcome.usage);
           break;
         case 'non-contract':
           content = renderNonContractState(outcome);

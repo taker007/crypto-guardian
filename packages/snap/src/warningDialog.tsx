@@ -74,12 +74,25 @@ export function renderTxWarning(message: DisplayMessage, reportUrl: string | nul
     content.push(text(`• ${tokenLine}`));
   }
 
-  const nonTokenDetails = message.details
-    .filter((d) => !d.startsWith('Token:') && !d.startsWith('Token Involved:'))
-    .slice(0, 2);
+  // These are backend-supplied English strings, already ordered by the
+  // compliant engine, so there is nothing for the Snap to rank. But the
+  // truncation was silent — structurally the same defect as intelMapper's old
+  // `.slice(0, 5)`, on the handler that fires automatically on every
+  // transaction. The overflow is now stated.
+  const DETAIL_BUDGET = 2;
+  const relevantDetails = message.details.filter(
+    (d) => !d.startsWith('Token:') && !d.startsWith('Token Involved:'),
+  );
 
-  for (const detail of nonTokenDetails) {
+  for (const detail of relevantDetails.slice(0, DETAIL_BUDGET)) {
     content.push(text(`• ${normalizeDetail(detail)}`));
+  }
+
+  const hiddenDetails = relevantDetails.length - DETAIL_BUDGET;
+  if (hiddenDetails > 0) {
+    content.push(
+      text(`• ${hiddenDetails} further detail${hiddenDetails === 1 ? '' : 's'} not shown`),
+    );
   }
 
   content.push(divider());

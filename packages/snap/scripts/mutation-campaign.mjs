@@ -75,8 +75,13 @@ const MUTANTS = [
     id: 'M6',
     defect: 'POOL_ID_UNRESOLVED routed to the success path (HTTP 200 = verdict)',
     file: 'src/backend.ts',
+    // NOTE: `if (false) {` was the original mutation here and it was a FALSE
+    // KILL — the unreachable block's `const ctx` made ts-jest fail to compile,
+    // so the suite never ran and no assertion fired. The old harness counted
+    // that as a kill. This form is type-valid and genuinely removes the
+    // routing.
     from: "    if (raw.reportStatus === 'POOL_ID_UNRESOLVED') {",
-    to: '    if (false) {',
+    to: "    if (raw.reportStatus === 'THIS_VALUE_NEVER_OCCURS') {",
     test: 'test/failure-semantics.test.ts',
   },
   {
@@ -127,42 +132,158 @@ const MUTANTS = [
     to: '  return true;',
     test: 'test/chain-gate.test.ts',
   },
+  {
+    id: 'M13',
+    defect: 'a reported danger with no label treated as a provider outage',
+    file: 'src/taxonomy.ts',
+    from: "const DIAGNOSTIC_EXACT = new Set(['NO_DATA_AVAILABLE', '_FALLBACK_DATA_UNAVAILABLE']);",
+    to: "const DIAGNOSTIC_EXACT = new Set(['NO_DATA_AVAILABLE', '_FALLBACK_DATA_UNAVAILABLE', 'UNKNOWN_DANGER', 'UNKNOWN_WARNING']);",
+    test: 'test/taxonomy.contract.test.ts',
+  },
+  {
+    id: 'M14',
+    defect: 'every 429 treated as a paywall (outage rendered as billing state)',
+    file: 'src/backend.ts',
+    from: '      const isTransient =',
+    to: '      const isTransient = false && ',
+    test: 'test/failure-semantics.test.ts',
+  },
+  {
+    id: 'M15',
+    defect: 'internal module acronyms (PVM/WMM) shown to customers',
+    file: 'src/taxonomy.ts',
+    from: "  PVM_WEBSITE_DOWN: 'The project website is not responding',",
+    to: '',
+    test: 'test/taxonomy.contract.test.ts',
+  },
+  {
+    id: 'M16',
+    defect: 'severity ceiling removed — Snap out-ranks the backend risk engine',
+    file: 'src/taxonomy.ts',
+    from: "  { prefix: 'DEPLOYER_', severity: Severity.Medium },",
+    to: "  { prefix: 'DEPLOYER_', severity: Severity.Critical },",
+    test: 'test/taxonomy.contract.test.ts',
+  },
+  {
+    id: 'M17',
+    defect: 'an empty risk-flag entry fabricates a provider outage',
+    file: 'src/taxonomy.ts',
+    from: "    return { code, kind: 'empty', severity: Severity.Informational, text: '', derived: true };",
+    to: "    return { code, kind: 'diagnostic', severity: Severity.Informational, text: '', derived: true };",
+    test: 'test/taxonomy.contract.test.ts',
+  },
 ];
+
+// An interrupted campaign previously left a mutant in the working tree —
+// `holder: '0xdeadbeef'` injected into every /api/scan request body. It was
+// never committed, and test/outbound-privacy.test.ts caught it, but a
+// mutation harness that can leave the source poisoned is itself a hazard.
+const inFlight = new Map();
+function restoreAll() {
+  for (const [file, contents] of inFlight) {
+    try {
+      writeFileSync(file, contents);
+    } catch {
+      /* best effort */
+    }
+  }
+  inFlight.clear();
+}
+for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
+  process.on(sig, () => {
+    restoreAll();
+    process.exit(130);
+  });
+}
+process.on('uncaughtException', (err) => {
+  restoreAll();
+  throw err;
+});
 
 let killed = 0;
 let survived = 0;
+let invalid = 0;
 const rows = [];
+
+/** Run a jest file. Returns {pass, assertionFailures, suiteFailedToRun}. */
+function runTest(testPath) {
+  try {
+    const out = execSync(`npx jest ${testPath} 2>&1`, { cwd: SRC, stdio: 'pipe' }).toString();
+    return { pass: true, assertionFailures: 0, suiteFailedToRun: false, out };
+  } catch (err) {
+    const out = `${err.stdout ?? ''}${err.stderr ?? ''}`;
+    // Jest prints "  ● <suite> › <test>" for a failed assertion, and
+    // "  ● Test suite failed to run" when it could not even compile/load.
+    const lines = out.split('\n').filter((l) => l.trimStart().startsWith('●'));
+    const suiteFailedToRun = lines.some((l) => l.includes('Test suite failed to run'));
+    const assertionFailures = lines.filter(
+      (l) => !l.includes('Test suite failed to run') && !l.includes('Console'),
+    ).length;
+    return { pass: false, assertionFailures, suiteFailedToRun, out };
+  }
+}
 
 for (const m of MUTANTS) {
   const path = join(SRC, m.file);
   const original = readFileSync(path, 'utf8');
+
   if (!original.includes(m.from)) {
-    rows.push(`${m.id}  ERROR      anchor not found in ${m.file}`);
-    survived += 1;
+    rows.push(`${m.id}  INVALID    anchor not found in ${m.file} — mutant did not apply`);
+    invalid += 1;
     continue;
   }
-  writeFileSync(path, original.replace(m.from, m.to));
 
-  let red = false;
-  try {
-    execSync(`npx jest ${m.test} --silent`, { cwd: SRC, stdio: 'pipe' });
-  } catch {
-    red = true;
+  // (1) The test must be GREEN before the mutation. Otherwise a later red
+  //     result proves nothing about the mutant.
+  const before = runTest(m.test);
+  if (!before.pass) {
+    rows.push(`${m.id}  INVALID    ${m.test} was already failing before mutation`);
+    invalid += 1;
+    continue;
   }
-  writeFileSync(path, original);
 
-  const want = m.expectSurvive ? !red : red;
-  if (want) {
-    killed += 1;
-    rows.push(
-      `${m.id}  ${m.expectSurvive ? 'NO-OP OK ' : 'KILLED   '}  ${m.defect}  [${m.test}]`,
-    );
-  } else {
+  inFlight.set(path, original);
+  writeFileSync(path, original.replace(m.from, m.to));
+  const after = runTest(m.test);
+  const restored = readFileSync(path, 'utf8');
+  writeFileSync(path, original);
+  inFlight.delete(path);
+  if (restored !== original.replace(m.from, m.to)) {
+    rows.push(`${m.id}  INVALID    mutated file was modified by the test run`);
+    invalid += 1;
+    continue;
+  }
+
+  if (m.expectSurvive) {
+    if (after.pass) {
+      killed += 1;
+      rows.push(`${m.id}  NO-OP OK   ${m.defect}  [${m.test}]`);
+    } else {
+      survived += 1;
+      rows.push(`${m.id}  BAD        inert edit reported a failure — harness is unreliable`);
+    }
+    continue;
+  }
+
+  // (2) A kill must be an ASSERTION failure, not a suite that failed to build.
+  if (after.pass) {
     survived += 1;
     rows.push(`${m.id}  SURVIVED   ${m.defect}  [${m.test}]  <-- CONTROL IS DECORATIVE`);
+  } else if (after.assertionFailures === 0 && after.suiteFailedToRun) {
+    survived += 1;
+    rows.push(
+      `${m.id}  NOT-A-KILL ${m.defect}  [${m.test}]  <-- suite failed to BUILD, no assertion fired`,
+    );
+  } else {
+    killed += 1;
+    rows.push(
+      `${m.id}  KILLED     ${m.defect}  [${m.test}]  (${after.assertionFailures} assertion failure(s))`,
+    );
   }
 }
 
 console.log(rows.join('\n'));
-console.log(`\nkilled/expected: ${killed}/${MUTANTS.length}   survived: ${survived}`);
-process.exit(survived === 0 ? 0 : 1);
+console.log(
+  `\nkilled: ${killed}/${MUTANTS.length}   survived: ${survived}   invalid: ${invalid}`,
+);
+process.exit(survived === 0 && invalid === 0 ? 0 : 1);

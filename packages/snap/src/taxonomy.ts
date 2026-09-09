@@ -37,11 +37,18 @@
 // into a brand-new code with no change on our side, so
 // "Top 10 holders high ownership" becomes TOP_10_HOLDERS_HIGH_OWNERSHIP.
 // Worse, sanitizeProviderNames() (helpers.ts:52, applied to the whole body at
-// scan.ts:2364) rewrites codes MID-IDENTIFIER after scoring — verified by
-// executing the real regex:
+// scan.ts:2364) rewrites strings MID-IDENTIFIER after scoring. Verified by
+// executing the real regex against codes that actually exist in the backend
+// (an earlier version of this comment cited RUGCHECK_HIGH_RISK and
+// BIRDEYE_LOW_SCORE, which do not exist anywhere in crypto-intel — the
+// arithmetic was right and the example was invented, which is exactly the
+// kind of evidence this project does not accept):
 //
-//     RUGCHECK_HIGH_RISK  ->  "intelligence provider_HIGH_RISK"
-//     BIRDEYE_LOW_SCORE   ->  "intelligence provider_LOW_SCORE"
+//     HIGH_RUGCHECK_RISK      ->  "HIGH_intelligence provider_RISK"
+//     MODERATE_RUGCHECK_RISK  ->  "MODERATE_intelligence provider_RISK"
+//
+// (solanaSellability.ts:228,230). Observed live on a production response:
+// contractIntel.verificationSource came back as "intelligence provider_v2".
 //
 // So the Snap cannot assume it will recognise a code, and cannot even assume
 // the code it receives is the code the backend emitted.
@@ -56,11 +63,16 @@
 //       NO_DATA_AVAILABLE and friends mean "a provider did not answer". Under
 //       Rule A they must not render as evidence of risk in either direction —
 //       they degrade the coverage statement instead.
-//   (d) The CRITICAL set below is machine-checked against the backend's own
-//       SIGNAL_CATEGORY_MAP by test/taxonomy.contract.test.ts. If the backend
-//       registers a new MALICIOUS_CRITICAL code that this file does not rank
-//       critical, CI fails. The list is therefore enforced, not maintained by
-//       hand and hoped over.
+//   (d) The CRITICAL set below is checked against the backend's own
+//       SIGNAL_CATEGORY_MAP by test/taxonomy.contract.test.ts, via a
+//       COMMITTED SNAPSHOT of that map. Two honest limits, since an earlier
+//       version of this comment overstated it:
+//         - the snapshot check always runs and is real, but it compares this
+//           file against a snapshot, not against a live crypto-intel;
+//         - the drift check that regenerates the snapshot only runs where
+//           crypto-intel is actually present, which is NOT the default in this
+//           checkout layout. `yarn taxonomy:check` is the release gate: it
+//           requires the backend repo and exits non-zero if it is missing.
 // =============================================================================
 
 /** Ranked. Higher renders first and survives truncation. */
@@ -73,7 +85,7 @@ export enum Severity {
   Informational = 5,
 }
 
-export type SignalKind = 'security' | 'diagnostic';
+export type SignalKind = 'security' | 'diagnostic' | 'empty';
 
 export interface ClassifiedSignal {
   /** The code exactly as received from the backend. */
@@ -135,6 +147,30 @@ const HIGH: Record<string, string> = {
 
 /** Market conditions and reputational signals. Backend MARKET_RISK, weight 25. */
 const MEDIUM: Record<string, string> = {
+  // See the note above DIAGNOSTIC_EXACT. A reported risk with no label.
+  // Ranked Medium to match the backend, which scores an unregistered code as
+  // MARKET_RISK (risk-tiers.ts:231).
+  UNKNOWN_DANGER: 'A risk was reported but not described',
+  UNKNOWN_WARNING: 'A warning was reported but not described',
+  // Operational, but genuinely relevant and NOT an accusation. honeypot.is
+  // could not complete a sell simulation (honeypotIsService.ts:147). The
+  // backend keeps it MARKET_RISK while annotating it "inconclusive, not
+  // malicious" (risk-tiers.ts:44). Left unmapped it humanised to the bare
+  // words "Simulation failed", which reads as a finding against the token.
+  SIMULATION_FAILED: 'A sell simulation could not be completed — tradeability is unconfirmed',
+  // PVM = Project Viability Module, WMM = Website Monitoring Module. These
+  // are INTERNAL module names. Humanised generically they produced customer
+  // text like "Pvm socials dead" and "Wmm domain parked", which is jargon a
+  // MetaMask reviewer would see first.
+  PVM_WEBSITE_DOWN: 'The project website is not responding',
+  PVM_SOCIALS_DEAD: 'Project social channels show no recent activity',
+  PVM_PRICE_CRASHED: 'The price has crashed',
+  PVM_VOLUME_COLLAPSED: 'Trading volume has collapsed',
+  PVM_TX_DEAD: 'Almost no transactions are happening',
+  WMM_DOMAIN_PARKED: 'The project domain is parked, not a real site',
+  WMM_DOMAIN_EXPIRED: 'The project domain has expired',
+  WMM_WEBSITE_OFFLINE: 'The project website is offline',
+  WMM_WEBSITE_INVALID: 'The project website address is not valid',
   // Backend category is MARKET_RISK, though with a weight override of 40
   // (risk-tiers.ts:245) that places it above other market signals. Ranked
   // Medium here to match the CATEGORY, because the Snap must not disagree
@@ -220,12 +256,25 @@ const FAMILIES: { prefix: string; severity: Severity }[] = [
  * displayed as evidence. Rendering it as *absence* of risk is the same
  * fabrication inverted. It degrades coverage instead.
  */
-const DIAGNOSTIC_EXACT = new Set([
-  'NO_DATA_AVAILABLE',
-  'UNKNOWN_DANGER',
-  'UNKNOWN_WARNING',
-  '_FALLBACK_DATA_UNAVAILABLE',
-]);
+const DIAGNOSTIC_EXACT = new Set(['NO_DATA_AVAILABLE', '_FALLBACK_DATA_UNAVAILABLE']);
+
+// NOT diagnostics — corrected after adversarial review, which was right.
+//
+// UNKNOWN_DANGER and UNKNOWN_WARNING look like "we don't know", and the first
+// cut of this module put them in the set above. They are the opposite.
+// rugcheckService.ts:80-84 emits them when RugCheck DID respond and DID report
+// a risk, and only the `name` field was empty:
+//
+//     if (level === 'danger') {
+//       riskFlags.push(this.normalizeRiskName(r.name || 'UNKNOWN_DANGER'));
+//     } else if (level === 'warn') {
+//       riskFlags.push(this.normalizeRiskName(r.name || 'UNKNOWN_WARNING'));
+//     }
+//
+// The finding is real; only its label is missing. Classifying it as an outage
+// erased a danger-level result AND replaced it with a false claim that a
+// provider had not answered — Rule A violated in the reassuring direction,
+// which is the worse one. They are curated below instead.
 
 function isDiagnostic(code: string): boolean {
   return code.startsWith('_FALLBACK') || DIAGNOSTIC_EXACT.has(code);
@@ -258,7 +307,11 @@ export function classifySignal(code: string): ClassifiedSignal {
   const trimmed = typeof code === 'string' ? code.trim() : '';
 
   if (trimmed.length === 0) {
-    return { code, kind: 'diagnostic', severity: Severity.Informational, text: '', derived: true };
+    // An empty entry is not a provider outage. Routing it to 'diagnostic'
+    // made `riskFlags: ['']` render "1 data source didn't respond", inventing
+    // an outage from nothing. It is dropped by classifyAll instead — it
+    // carries no information in either direction.
+    return { code, kind: 'empty', severity: Severity.Informational, text: '', derived: true };
   }
 
   if (isDiagnostic(trimmed)) {
@@ -320,16 +373,26 @@ export function classifySignal(code: string): ClassifiedSignal {
 export function classifyAll(codes: readonly string[]): {
   signals: ClassifiedSignal[];
   diagnostics: ClassifiedSignal[];
+  /** Entries that were not strings at all. Should always be 0 in production. */
+  malformed: number;
 } {
   const signals: ClassifiedSignal[] = [];
   const diagnostics: ClassifiedSignal[] = [];
   const seen = new Set<string>();
+  let malformed = 0;
 
   for (const raw of codes ?? []) {
     if (typeof raw !== 'string') {
+      // Not reachable from a well-formed backend response; recorded rather
+      // than pretended about, because the contract this module advertises is
+      // "no CODE is silently discarded" and a non-string is not a code.
+      malformed += 1;
       continue;
     }
     const classified = classifySignal(raw);
+    if (classified.kind === 'empty') {
+      continue;
+    }
     if (classified.kind === 'diagnostic') {
       diagnostics.push(classified);
       continue;
@@ -346,5 +409,5 @@ export function classifyAll(codes: readonly string[]): {
   }
 
   signals.sort((a, b) => b.severity - a.severity);
-  return { signals, diagnostics };
+  return { signals, diagnostics, malformed };
 }

@@ -120,9 +120,23 @@ export interface ScanNonContract {
  * ("dangerous"), and not LOW ("safe"). `kind` exists so the UI can be specific
  * about what went wrong without ever implying something about the token.
  */
+/**
+ * `rate-limited` is separated from `blocked` deliberately. A 429 is not
+ * automatically a quota state: crypto-intel answers 429 when REDIS IS DOWN
+ * (scanRateLimiter.ts:580,685 -> paywallResponse(..., 'SERVICE_UNAVAILABLE')),
+ * and the snap-platform gateway answers 429 for a 60-second per-IP limit
+ * (redis-rate-limit.ts:90). Both rendered "You have used your available free
+ * scans" with a signup CTA, to users who had used none.
+ */
 export interface ScanUnavailable {
   type: 'unavailable';
-  kind: 'timeout' | 'server-error' | 'network' | 'malformed' | 'analysis-unavailable';
+  kind:
+    | 'timeout'
+    | 'server-error'
+    | 'network'
+    | 'malformed'
+    | 'analysis-unavailable'
+    | 'rate-limited';
   reason?: string;
 }
 
