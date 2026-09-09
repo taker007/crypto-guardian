@@ -157,13 +157,17 @@ const MEDIUM: Record<string, string> = {
   // backend keeps it MARKET_RISK while annotating it "inconclusive, not
   // malicious" (risk-tiers.ts:44). Left unmapped it humanised to the bare
   // words "Simulation failed", which reads as a finding against the token.
-  SIMULATION_FAILED: 'A sell simulation could not be completed — tradeability is unconfirmed',
+  // honeypotIsService.ts:147 fires on honeypot.is's generic !simulationSuccess,
+  // not specifically a sell. The earlier wording narrowed it beyond the evidence.
+  SIMULATION_FAILED: 'A trade simulation could not be completed — tradeability is unconfirmed',
   // PVM = Project Viability Module, WMM = Website Monitoring Module. These
   // are INTERNAL module names. Humanised generically they produced customer
   // text like "Pvm socials dead" and "Wmm domain parked", which is jargon a
   // MetaMask reviewer would see first.
   PVM_WEBSITE_DOWN: 'The project website is not responding',
-  PVM_SOCIALS_DEAD: 'Project social channels show no recent activity',
+  // projectViability.ts:383-386 asserts no channels were FOUND or reachable —
+  // not that known channels went quiet. The earlier wording implied channels exist.
+  PVM_SOCIALS_DEAD: 'No working project website or social channels could be found',
   PVM_PRICE_CRASHED: 'The price has crashed',
   PVM_VOLUME_COLLAPSED: 'Trading volume has collapsed',
   PVM_TX_DEAD: 'Almost no transactions are happening',
@@ -239,7 +243,16 @@ const INFORMATIONAL: Record<string, string> = {
 // classifies INFORMATIONAL. Both were silent disagreements with the risk
 // engine, in the direction of over-accusation.
 const FAMILIES: { prefix: string; severity: Severity }[] = [
-  { prefix: 'ELITE_', severity: Severity.Critical },
+  // Medium, NOT Critical. The five ELITE_ codes that genuinely are
+  // MALICIOUS_CRITICAL are curated by name above and are unaffected. The
+  // family default governs codes the backend has NOT registered, and its
+  // own default for an unregistered code is MARKET_RISK
+  // (risk-tiers.ts:231) — so a Critical family default meant any future
+  // ELITE_* code out-ranked the risk engine on arrival. The ceiling
+  // assertion could not catch it, because it can only range over codes the
+  // snapshot already contains. Found by adversarial review with the probe
+  // `ELITE_FUTURE_SIGNAL`.
+  { prefix: 'ELITE_', severity: Severity.Medium },
   { prefix: 'DEPLOYER_', severity: Severity.Medium },
   { prefix: 'LP_', severity: Severity.Medium },
   { prefix: 'LAUNCH_', severity: Severity.Medium },

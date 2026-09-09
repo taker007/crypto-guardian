@@ -1,9 +1,15 @@
 // =============================================================================
 // CRYPTO GUARDIANS - TRANSACTION INSIGHT DIALOG (v1.1.2)
 // =============================================================================
-// PURE DISPLAY LAYER — renders backend data exactly as received.
+// Renders the transaction-insight panel from backend data.
 // Uses ONLY message.riskLevel as the single source of truth.
 // NO severity, NO score, NO confidence, NO derived risk variables.
+//
+// This header used to claim "PURE DISPLAY LAYER — renders backend data exactly
+// as received". That was false and worth correcting, because a reviewer who
+// trusts it looks for text changes in the wrong file: this layer truncates
+// detail bullets to a budget, and normalizeDetail() rewrites security prose
+// ("the contract" -> "this token") with a blind global replace.
 // =============================================================================
 
 import { panel, heading, text, divider } from '@metamask/snaps-sdk';
@@ -18,7 +24,14 @@ function extractTokenLine(details: string[]): string | null {
   if (!tokenDetail) return null;
   const match = tokenDetail.match(/^Token(?:\s+Involved)?:\s*(.+?\([A-Z0-9]+\))/);
   if (match) return `Token Involved: ${match[1]}`;
-  return null;
+
+  // The regex requires a trailing "(SYMBOL)" group. When it does not match,
+  // this used to return null — and the caller then filtered the same detail
+  // out of the bullet list as a Token: line, so the identity of the contract
+  // the user is about to sign against vanished entirely, uncounted. That is
+  // the silent-drop defect this release exists to remove, surviving in the
+  // transaction path. Fall back to the raw text rather than losing it.
+  return tokenDetail.startsWith('Token Involved:') ? tokenDetail : `Token Involved: ${tokenDetail.replace(/^Token:\s*/u, '')}`;
 }
 
 /**

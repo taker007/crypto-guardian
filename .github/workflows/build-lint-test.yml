@@ -26,6 +26,14 @@ jobs:
           is-high-risk-environment: false
       - name: Build
         run: yarn build
+      # The committed manifest must describe the committed source. `mm-snap
+      # build` repairs a stale `source.shasum` in place and only warns, so a
+      # stale value ships silently — and MetaMask validates it at install,
+      # with the allowlist registry entry keyed on it. The "Require clean
+      # working directory" step below would also catch it, but this names the
+      # failure instead of reporting a generic dirty tree.
+      - name: Verify artifact is current
+        run: yarn workspace snap run verify:artifact
       - name: Upload Snap build artifact
         uses: actions/upload-artifact@v4
         with:

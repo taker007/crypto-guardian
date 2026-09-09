@@ -138,14 +138,29 @@ export async function fetchRiskFromCryptoIntel(
       // at the billing state instead of the risk state: an outage presented as
       // a fact about the user. The backend hands us the disambiguators; the
       // previous code discarded them.
+      // POSITIVE TEST, mirroring VERDICT_LEVELS above: a quota state renders
+      // only when the body positively evidences one. The first cut asked the
+      // opposite question — "is this transient?" — and defaulted to `blocked`,
+      // so ANY 429 whose body does not parse (nginx `limit_req`, a CDN
+      // challenge, any infrastructure limiter returning HTML) fell through
+      // `.catch(() => ({}))` to an empty object, failed every disambiguator,
+      // and told the user they had spent scans they had not. Adversarial
+      // review found it.
+      //
+      // paywallResponse (scanRateLimiter.ts:203-233) sets
+      // `error: 'SCAN_LIMIT_REACHED'` for ALL THREE of its reasons, including
+      // SERVICE_UNAVAILABLE — so that field alone does not discriminate. The
+      // real discriminator is `upgradeRequired: reason !== 'SERVICE_UNAVAILABLE'`.
       const usage = body.usage ?? null;
       const remaining = usage?.remainingLifetime;
-      const isTransient =
-        body.code === 'RATE_LIMITED' ||
-        body.upgradeRequired === false ||
-        (typeof remaining === 'number' && remaining > 0);
+      const isGenuineQuota =
+        body.error === 'SCAN_LIMIT_REACHED' &&
+        body.upgradeRequired === true &&
+        usage !== null &&
+        typeof remaining === 'number' &&
+        remaining <= 0;
 
-      if (isTransient) {
+      if (!isGenuineQuota) {
         const retry = Number(body.retryAfterSeconds ?? response.headers?.get?.('Retry-After'));
         return {
           type: 'unavailable',

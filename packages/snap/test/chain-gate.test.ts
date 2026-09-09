@@ -1,4 +1,4 @@
-import { isSupportedTransactionChain } from '../src/chain';
+import { isSupportedTransactionChain, isSupportedSimulationChain } from '../src/chain';
 
 /**
  * Phase 6C — the chain gate.
@@ -46,5 +46,24 @@ describe('chain gate', () => {
   it('is not fooled by a prefix that merely starts with the right digits', () => {
     expect(isSupportedTransactionChain('eip155:11')).toBe(false);
     expect(isSupportedTransactionChain('eip155:100')).toBe(false);
+  });
+});
+
+describe('chain gate · the dapp-invoked simulate path', () => {
+  it('REGRESSION: a website cannot make the Snap simulate a non-Ethereum chain', () => {
+    // Until Phase 6C this RPC method was ungated. A connected site could pass
+    // chainId:'polygon' and the Snap would send from/to/data/value for a chain
+    // the simulator cannot resolve — a result about a different contract, and
+    // transaction data leaving the wallet for a network no disclosure covers.
+    for (const chainId of ['polygon', 'base', 'arbitrum', 'bnb', 'sol', 'optimism']) {
+      expect(isSupportedSimulationChain(chainId)).toBe(false);
+    }
+  });
+
+  it('CONTROL: eth is supported, in any casing, and an omitted chainId defaults', () => {
+    expect(isSupportedSimulationChain('eth')).toBe(true);
+    expect(isSupportedSimulationChain('ETH')).toBe(true);
+    // simulationClient defaults an absent chainId to 'eth'.
+    expect(isSupportedSimulationChain(undefined)).toBe(true);
   });
 });

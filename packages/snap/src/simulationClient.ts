@@ -95,16 +95,33 @@ function enforceRiskLevelAlignment(msg: DisplayMessage): DisplayMessage {
   const aligned = RISKLEVEL_ALIGNED[msg.riskLevel];
   if (!aligned) return msg;
 
-  // Check if title contradicts riskLevel
-  const titleIsLow = /^no significant risk/i.test(msg.title);
-  const titleIsHigh = /^(transaction risk|elevated risk)/i.test(msg.title);
+  // Inspects TITLE, SUMMARY AND RECOMMENDATION.
+  //
+  // It used to test `msg.title` alone, while overriding all three on a
+  // mismatch — so a response carrying severity HIGH with
+  // `summary: "No major risks were detected."` rendered that sentence verbatim
+  // underneath the high-risk marker. The reassuring sentence is the one a user
+  // reads, and the function's own name and docs claimed an alignment it did
+  // not enforce. Found by adversarial review.
+  const reassuring = /no significant risk|no major risk|nothing (?:concerning|significant)|appears safe|looks safe/i;
+  const alarming = /transaction risk|elevated risk|high risk|do not proceed|likely (?:scam|honeypot)/i;
+
+  const saysLow =
+    reassuring.test(msg.title) ||
+    reassuring.test(msg.summary ?? '') ||
+    reassuring.test(msg.recommendation ?? '');
+  const saysHigh =
+    alarming.test(msg.title) ||
+    alarming.test(msg.summary ?? '') ||
+    alarming.test(msg.recommendation ?? '');
+
   const isLow = msg.riskLevel === 'LOW';
   const isHigh = msg.riskLevel === 'HIGH';
 
   const mismatch =
-    (isLow && titleIsHigh) ||
-    (isHigh && titleIsLow) ||
-    (msg.riskLevel === 'MEDIUM' && (titleIsLow || titleIsHigh)) ||
+    (isLow && saysHigh) ||
+    (isHigh && saysLow) ||
+    (msg.riskLevel === 'MEDIUM' && (saysLow || saysHigh)) ||
     (msg.riskLevel === 'UNKNOWN');
 
   if (mismatch) {

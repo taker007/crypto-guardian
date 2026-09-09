@@ -172,6 +172,46 @@ const MUTANTS = [
     to: "    return { code, kind: 'diagnostic', severity: Severity.Informational, text: '', derived: true };",
     test: 'test/taxonomy.contract.test.ts',
   },
+  {
+    id: 'M18',
+    defect: 'customer copy makes an unqualified "we never send your wallet" claim',
+    file: 'src/copy.ts',
+    from: '"If you have a paid plan, sign in at cryptoguardians.io — token scans are sent without any account identifier, so this scan could not be matched to your subscription.",',
+    to: '"If you have a paid plan, sign in at cryptoguardians.io — the Snap does not send your wallet address, so it cannot see your subscription.",',
+    test: 'test/quota-copy.test.ts',
+  },
+  {
+    id: 'M19',
+    defect: 'an infrastructure 429 defaults to "you have used your free scans"',
+    file: 'src/backend.ts',
+    from: '      if (!isGenuineQuota) {',
+    to: '      if (false) {',
+    test: 'test/failure-semantics.test.ts',
+  },
+  {
+    id: 'M20',
+    defect: 'a future ELITE_ code arrives ranked Critical, out-ranking the backend',
+    file: 'src/taxonomy.ts',
+    from: "  { prefix: 'ELITE_', severity: Severity.Medium },",
+    to: "  { prefix: 'ELITE_', severity: Severity.Critical },",
+    test: 'test/taxonomy.contract.test.ts',
+  },
+  {
+    id: 'M21',
+    defect: 'informational facts counted as risk indicators in the summary',
+    file: 'src/intelMapper.ts',
+    from: '  const risky = signals.filter((signal) => signal.severity > Severity.Informational);',
+    to: '  const risky = signals;',
+    test: 'test/intelMapper.test.ts',
+  },
+  {
+    id: 'M22',
+    defect: 'a Token: line without a (SYMBOL) group is silently dropped',
+    file: 'src/warningDialog.tsx',
+    from: "  return tokenDetail.startsWith('Token Involved:') ? tokenDetail : `Token Involved: ${tokenDetail.replace(/^Token:\\s*/u, '')}`;",
+    to: '  return null;',
+    test: 'test/display-alignment.test.ts',
+  },
 ];
 
 // An interrupted campaign previously left a mutant in the working tree —

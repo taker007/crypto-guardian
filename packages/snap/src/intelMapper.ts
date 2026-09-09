@@ -6,7 +6,7 @@
 // =============================================================================
 
 import { COPY_MODE } from './copy';
-import { classifyAll } from './taxonomy';
+import { classifyAll, Severity } from './taxonomy';
 import type { IntelEnrichment } from './backend';
 
 export interface ObservationResult {
@@ -52,38 +52,55 @@ const MAX_SIGNALS = 8;
  * Generate a human-readable risk summary based on recommendation and risk score.
  */
 function buildRiskSummary(intel: IntelEnrichment): string {
-  // Counted through the same classifier that produces the bullets. The
-  // shipped version counted the raw, unsliced, unfiltered arrays while
-  // rendering a filtered subset, so the headline number and the bullets
-  // disagreed — and diagnostics inflated the count of "risk indicators".
+  // Counted AND graded through the same classifier that produces the bullets.
+  //
+  // Two corrections from adversarial review, both cases of asserting more
+  // than the inputs license:
+  //
+  //  1. The "no high-severity indicators" branch derived its severity claim
+  //     from the backend's riskScore/recommendation and never consulted the
+  //     Snap's own severities. Those disagree by design for a TRUSTED ASSET:
+  //     risk-tiers.ts:375 suppresses CONTROL_RISK and INFORMATIONAL signals
+  //     from SCORING, but they still ship in intel.riskFlags. So USDC on
+  //     Solana — which genuinely holds mint and freeze authority — scored SAFE
+  //     while rendering two Severity.High bullets, under a line saying no
+  //     high-severity indicators were detected.
+  //
+  //  2. Informational entries were counted as "risk indicators". TOKEN_2022 is
+  //     live today (birdeyeService.ts:185) and merely says the token uses a
+  //     newer program; the DeBank wallet-profile codes are neutral or
+  //     positive outright. Counting them made the frame false even where every
+  //     individual bullet was accurate.
   const { signals } = classifyAll([...(intel.riskFlags ?? []), ...(intel.harmIndicators ?? [])]);
-  const flagCount = signals.length;
 
-  if (intel.recommendation === 'DANGEROUS' || intel.riskScore >= 70) {
+  // Only signals that actually carry risk meaning are counted.
+  const risky = signals.filter((signal) => signal.severity > Severity.Informational);
+  const flagCount = risky.length;
+  const maxSeverity = signals.reduce(
+    (highest, signal) => (signal.severity > highest ? signal.severity : highest),
+    Severity.Informational,
+  );
+
+  if (intel.recommendation === 'DANGEROUS' || intel.riskScore >= 70 || maxSeverity >= Severity.Critical) {
     return COPY_MODE === 'formal'
       ? `This token exhibits multiple high-risk indicators including ${flagCount > 0 ? `${flagCount} risk flags` : 'elevated risk patterns'}. Exercise extreme caution.`
       : `This token shows multiple warning signs${flagCount > 0 ? ` including ${flagCount} risk indicators` : ''}. Be very careful.`;
   }
 
-  if (intel.recommendation === 'CAUTION' || intel.riskScore >= 30) {
+  if (intel.recommendation === 'CAUTION' || intel.riskScore >= 30 || maxSeverity >= Severity.High) {
     return COPY_MODE === 'formal'
       ? `This token has moderate risk indicators${flagCount > 0 ? ` (${flagCount} flags detected)` : ''}. Review carefully before interacting.`
       : `This token has some risk indicators${flagCount > 0 ? ` (${flagCount} found)` : ''}. Review carefully before interacting.`;
   }
 
-  // The third branch used to return "No major risk indicators detected…"
-  // unconditionally, ignoring flagCount entirely. That was consistent before
-  // Phase 6C only by accident: unrecognised codes were silently dropped, so a
-  // low score usually meant an empty bullet list too. Now that every code
-  // renders, this sentence could sit directly above four risk bullets.
   if (flagCount > 0) {
+    // Reaching here means nothing outranked Medium, so the claim is now
+    // licensed by the Snap's own grading rather than by the backend's score.
+    const plural = flagCount === 1 ? '' : 's';
+    const verb = flagCount === 1 ? 'is' : 'are';
     return COPY_MODE === 'formal'
-      ? `No high-severity indicators were detected, though ${flagCount} lower-severity observation${
-          flagCount === 1 ? '' : 's'
-        } are listed below.`
-      : `Nothing severe found, but ${flagCount} thing${
-          flagCount === 1 ? '' : 's'
-        } worth reading are listed below.`;
+      ? `No high-severity indicators were detected, though ${flagCount} lower-severity observation${plural} ${verb} listed below.`
+      : `Nothing severe found, but ${flagCount} thing${plural} worth reading ${verb} listed below.`;
   }
 
   return 'No major risk indicators detected based on available intelligence sources.';
@@ -165,7 +182,7 @@ export function mapIntelToObservations(intel: IntelEnrichment): ObservationResul
   // The correct order is classify -> sort by severity -> truncate. Truncation
   // is now the LAST step and operates on ranked output, so nothing can crowd
   // out a critical finding.
-  const { signals, diagnostics } = classifyAll([
+  const { signals, diagnostics, malformed } = classifyAll([
     ...(intel.riskFlags ?? []),
     ...(intel.harmIndicators ?? []),
   ]);
@@ -191,6 +208,18 @@ export function mapIntelToObservations(intel: IntelEnrichment): ObservationResul
   //    caught exception message (goplusService.ts:348) and reaches this field
   //    verbatim; rendering it as a finding would be the H1 defect exactly —
   //    an outage displayed as evidence.
+  // A non-string array member cannot be a code, so it is not rendered — but
+  // it is not concealed either. The counter existed and was inert until
+  // review pointed out that leaving it unread contradicted this module's
+  // stated contract.
+  if (malformed > 0) {
+    observations.push(
+      COPY_MODE === 'formal'
+        ? `${malformed} unreadable entr${malformed === 1 ? 'y was' : 'ies were'} returned and could not be shown`
+        : `${malformed} item${malformed === 1 ? '' : 's'} couldn't be read`,
+    );
+  }
+
   if (diagnostics.length > 0) {
     observations.push(
       COPY_MODE === 'formal'

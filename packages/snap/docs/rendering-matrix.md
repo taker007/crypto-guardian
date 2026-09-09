@@ -65,7 +65,7 @@ Codes covered: **66**. Rendering nothing: **0**.
 | `PROXY_CONTRACT` | CONTROL_RISK | MEDIUM | derived | Proxy contract |
 | `SANCTIONED` | MALICIOUS_CRITICAL | CRITICAL | curated | Address appears on a sanctions list |
 | `SELF_DESTRUCT` | MALICIOUS_CRITICAL | CRITICAL | curated | Contract can destroy itself |
-| `SIMULATION_FAILED` | MARKET_RISK | MEDIUM | curated | A sell simulation could not be completed — tradeability is unconfirmed |
+| `SIMULATION_FAILED` | MARKET_RISK | MEDIUM | curated | A trade simulation could not be completed — tradeability is unconfirmed |
 | `SMART_MONEY` | (unregistered) | INFO | curated | Creator wallet is associated with experienced traders |
 | `STEALING_ATTACK` | MALICIOUS_CRITICAL | CRITICAL | curated | Associated with theft activity |
 | `SUSPICIOUS_BUY_SELL_RATIO` | (unregistered) | MEDIUM | curated | Buying and selling activity look imbalanced |

@@ -64,8 +64,13 @@ export const copy = {
     blockedHeadline: "Scan Limit Reached",
     blockedBody: "You have used your available free scans.",
     blockedDailyResumes: "A small number of free scans become available again each day.",
+    // SCOPED DELIBERATELY. An earlier draft said "the Snap does not send your
+    // wallet address", full stop. That is true of token scans and FALSE of
+    // transaction analysis, which sends the sending account to
+    // /api/tx/simulate — the exact claim test/outbound-privacy.test.ts exists
+    // to document as false. Adversarial review caught it in customer copy.
     blockedPaidHint:
-      "If you have a paid plan, sign in at cryptoguardians.io — the Snap does not send your wallet address, so it cannot see your subscription.",
+      "If you have a paid plan, sign in at cryptoguardians.io — token scans are sent without any account identifier, so this scan could not be matched to your subscription.",
     blockedCtaAnonymous: "Continue with email to keep scanning.",
     blockedCtaAuthenticated: "Upgrade for unlimited transaction protection.",
     blockedCtaLink: "Manage your account at cryptoguardians.io",
@@ -123,7 +128,7 @@ export const copy = {
     blockedBody: "Your free scans are used up for now.",
     blockedDailyResumes: "A few free scans come back each day.",
     blockedPaidHint:
-      "Already paying? Sign in at cryptoguardians.io — the Snap doesn't send your wallet address, so it can't see your plan.",
+      "Already paying? Sign in at cryptoguardians.io — token scans carry no account details, so we couldn't match this one to your plan.",
     blockedCtaAnonymous: "Sign up with email to keep scanning.",
     blockedCtaAuthenticated: "Upgrade for unlimited protection.",
     blockedCtaLink: "Manage your account at cryptoguardians.io",

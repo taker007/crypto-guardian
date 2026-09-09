@@ -32,11 +32,39 @@ describe('quota copy', () => {
   it('explains why a paid plan is invisible to the Snap', () => {
     // PRO/ELITE bypass the quota (scanRateLimiter.ts:565-566), but only when a
     // tier resolves from a wallet header or session cookie. The Snap sends
-    // neither — deliberately, per B-2 identity separation — so a paying
-    // customer is served as anonymous FREE.
+    // neither on /api/scan — deliberately, per B-2 identity separation — so a
+    // paying customer is served as anonymous FREE.
     const hint = getCopy().blockedPaidHint;
-    expect(hint).toMatch(/wallet address/iu);
     expect(hint).toMatch(/sign in|cryptoguardians\.io/iu);
+    expect(hint).toMatch(/scan/iu);
+  });
+
+  it('REGRESSION: no copy makes an unqualified "we never send your wallet" claim', () => {
+    // An earlier draft of blockedPaidHint said "the Snap does not send your
+    // wallet address", unqualified. That is true of token scans and FALSE of
+    // transaction analysis: simulationClient.ts:157 sends the signing account
+    // to /api/tx/simulate on every Ethereum transaction. It is the exact claim
+    // test/outbound-privacy.test.ts exists to document as false, and it had
+    // been deleted from a test file only to reappear in customer copy on the
+    // screen most likely to prompt a privacy-conscious user to act.
+    //
+    // Any statement about not sending the account address must be scoped to
+    // the path where it holds.
+    const c = getCopy() as unknown as Record<string, string>;
+    for (const [key, value] of Object.entries(c)) {
+      if (typeof value !== 'string') continue;
+      const claimsNeverSends =
+        /(does not|doesn't|never)\s+(send|transmit|share)[^.]*\b(wallet|account)\s+address/iu.test(
+          value,
+        );
+      if (!claimsNeverSends) continue;
+      // If such a claim is made at all, it must name the scope it is true of.
+      expect({ key, value, scoped: /\bscan/iu.test(value) }).toEqual({
+        key,
+        value,
+        scoped: true,
+      });
+    }
   });
 
   it('COPY_MODE is a known mode', () => {

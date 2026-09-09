@@ -282,3 +282,32 @@ describe('taxonomy contract · snapshot is current with crypto-intel', () => {
     expect(norm(after)).toEqual(norm(before));
   });
 });
+
+describe('taxonomy contract · prefix families cannot out-rank the backend', () => {
+  it('REGRESSION: a FUTURE ELITE_ code does not arrive as Critical', () => {
+    // The ceiling assertion above ranges over the committed snapshot, so it
+    // can only constrain codes the backend has already registered. Prefix
+    // families exist precisely for codes it has not — and ELITE_ defaulted to
+    // Critical, two tiers above the backend's own default for an unregistered
+    // code (MARKET_RISK, risk-tiers.ts:231).
+    expect(classifySignal('ELITE_FUTURE_SIGNAL').severity).toBeLessThan(Severity.Critical);
+  });
+
+  it('CONTROL: the ELITE_ codes that ARE malicious-critical stay Critical', () => {
+    for (const code of ['ELITE_LIQUIDITY_CRITICAL', 'ELITE_DEV_DUMP', 'ELITE_TREASURY_DRAIN']) {
+      expect(classifySignal(code).severity).toBe(Severity.Critical);
+    }
+  });
+
+  it('no prefix family defaults above the backend default for unregistered codes', () => {
+    // MARKET_RISK == Severity.Medium. A family default above that is the Snap
+    // silently disagreeing with the risk engine about codes neither has seen.
+    for (const prefix of ['ELITE_', 'DEPLOYER_', 'LP_', 'LAUNCH_', 'PVM_', 'WMM_']) {
+      const probe = `${prefix}UNSEEN_PROBE_CODE`;
+      expect({ probe, severity: classifySignal(probe).severity }).toEqual({
+        probe,
+        severity: Severity.Medium,
+      });
+    }
+  });
+});

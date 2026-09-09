@@ -12,7 +12,7 @@ import { getCopy, getDynamicCopy, COPY_MODE } from './copy';
 import { fetchRiskFromCryptoIntel } from './backend';
 import type { ScanResponse } from './backend';
 import { mapRiskLevel, getRiskLevelLabel, mapTradeability } from './riskLevel';
-import { isSupportedTransactionChain } from './chain';
+import { isSupportedTransactionChain, isSupportedSimulationChain } from './chain';
 import { mapIntelToObservations, buildIntelReportUrl } from './intelMapper';
 import { simulateTransaction } from './simulationClient';
 import type { DisplayMessage } from './simulationClient';
@@ -153,6 +153,22 @@ function renderBlockedState(
         <Text>
           <Link href={`${API_BASE}/auth/signup?source=snap`}>
             Continue with Email
+          </Link>
+        </Text>
+      )}
+
+      {/*
+        `isAnon` is ALWAYS true here. The Snap sends no wallet header and no
+        session cookie to /api/scan, so conversion.isAnonymous is invariably
+        true and only the signup link above could ever render — meaning a
+        paying ELITE customer whose shared quota bucket was exhausted was
+        invited to "Continue with Email". Anonymity to the backend is not
+        evidence that someone has no plan, so the sign-in path is offered too.
+      */}
+      {isAnon && (
+        <Text>
+          <Link href={`${API_BASE}/auth/login?source=snap`}>
+            Already have a plan? Sign in
           </Link>
         </Text>
       )}
@@ -642,6 +658,17 @@ export const onRpcRequest: OnRpcRequestHandler = async ({
 
       if (!params?.from || !params?.to) {
         throw new Error('Both "from" and "to" addresses are required');
+      }
+
+      // Gated for the same reason onTransaction is: the simulator resolves an
+      // RPC only for Ethereum, so anything else produces a result about a
+      // different contract — and sends the caller's addresses and call data
+      // off-wallet for a network our disclosure does not cover.
+      if (!isSupportedSimulationChain(params.chainId)) {
+        return snap.request({
+          method: 'snap_dialog',
+          params: { type: 'confirmation', content: renderFallbackWarning() },
+        });
       }
 
       const simResult = await simulateTransaction({

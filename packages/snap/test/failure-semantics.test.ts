@@ -288,6 +288,28 @@ describe('failure semantics · Rule A, an outage is not a verdict', () => {
     });
   });
 
+  it('REGRESSION: an infrastructure 429 with a non-JSON body is not a paywall', async () => {
+    // nginx limit_req, a CDN challenge page — anything that answers 429 with
+    // HTML. The body fails to parse, every disambiguator is undefined, and the
+    // first cut defaulted to `blocked`: "You have used your available free
+    // scans", to a user who had spent none.
+    (globalThis as Record<string, unknown>).fetch = jest.fn(async () => ({
+      ok: false,
+      status: 429,
+      json: async () => {
+        throw new Error('Unexpected token < in JSON');
+      },
+    }));
+    const outcome = await fetchRiskFromCryptoIntel('0xabc', 'eth');
+    expect(outcome).toMatchObject({ type: 'unavailable', kind: 'rate-limited' });
+    expect(outcome.type).not.toBe('blocked');
+  });
+
+  it('a 429 claiming exhaustion but carrying no usage block is not trusted', async () => {
+    mockResponse(429, { error: 'SCAN_LIMIT_REACHED', upgradeRequired: true });
+    expect((await fetchRiskFromCryptoIntel('0xabc', 'eth')).type).toBe('unavailable');
+  });
+
   it('a 429 that still has lifetime scans left is not a paywall', async () => {
     mockResponse(429, { usage: { tier: 'FREE', remainingLifetime: 4 } });
     expect((await fetchRiskFromCryptoIntel('0xabc', 'eth')).type).toBe('unavailable');

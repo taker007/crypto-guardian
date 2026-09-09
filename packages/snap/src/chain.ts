@@ -37,3 +37,28 @@ export function isSupportedTransactionChain(chainId?: string): boolean {
   }
   return SUPPORTED_EIP155_REFERENCES.has(parts[1] as string);
 }
+
+/**
+ * The simulator's own chain vocabulary, for the dapp-invoked
+ * `simulateTransaction` RPC method, which receives a plain backend chain id
+ * ('eth', 'polygon', …) rather than a CAIP-2 string.
+ *
+ * This path was UNGATED until Phase 6C: a connected website could invoke it
+ * with `chainId: 'polygon'` and the Snap would send `from`, `to`, `data` and
+ * `value` for a chain the simulator cannot resolve an RPC for
+ * (snap-platform txSimulator.ts:35-37 returns a URL only for 'eth'). Two
+ * consequences — a meaningless result rendered as a verdict, and transaction
+ * data leaving the wallet for a network no public disclosure covers. Found by
+ * independent privacy review, which noted it also made the proposed
+ * Directory-listing sentence "on every other network the Snap sends nothing"
+ * false as written.
+ */
+const SUPPORTED_SIMULATION_CHAINS = new Set(['eth']);
+
+export function isSupportedSimulationChain(chainId?: string): boolean {
+  if (chainId === undefined) {
+    // The RPC parameter is optional and simulationClient defaults it to 'eth'.
+    return true;
+  }
+  return typeof chainId === 'string' && SUPPORTED_SIMULATION_CHAINS.has(chainId.toLowerCase());
+}
