@@ -27,7 +27,8 @@
     "start": "mm-snap watch",
     "test": "jest",
     "taxonomy:check": "node scripts/extract-backend-taxonomy.mjs && git diff --exit-code -- test/backend-taxonomy.json",
-    "matrix:update": "UPDATE_MATRIX=1 jest test/rendering-matrix.test.ts"
+    "matrix:update": "UPDATE_MATRIX=1 jest test/rendering-matrix.test.ts",
+    "verify:artifact": "node scripts/verify-artifact.mjs"
   },
   "dependencies": {
     "@metamask/snaps-sdk": "~10.3.0"
