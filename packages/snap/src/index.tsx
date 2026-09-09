@@ -6,6 +6,7 @@ import { getCopy, getDynamicCopy, COPY_MODE } from './copy';
 import { fetchRiskFromCryptoIntel } from './backend';
 import type { ScanResponse } from './backend';
 import { mapRiskLevel, getRiskLevelLabel, mapTradeability } from './riskLevel';
+import { isSupportedTransactionChain } from './chain';
 import { mapIntelToObservations, buildIntelReportUrl } from './intelMapper';
 import { simulateTransaction } from './simulationClient';
 import type { DisplayMessage } from './simulationClient';
@@ -55,22 +56,19 @@ function getTradeabilityLabel(tradeability: Tradeability): string {
  * Unknown values fall back to UNVERIFIED (safest default).
  */
 
-/** Fallback analysis returned when the backend is unreachable */
-const FALLBACK_ANALYSIS: TokenAnalysis = {
-  riskLevel: 'HIGH',
-  tradeability: 'UNVERIFIED',
-  warnings: ['Unable to verify this token at the moment.'],
-};
-
 /**
  * Convert a Crypto Intel ScanResponse into a SNAP TokenAnalysis.
- * Returns FALLBACK_ANALYSIS if the scan result is null.
+ *
+ * FALLBACK_ANALYSIS — `{ riskLevel: 'HIGH', warnings: ['Unable to verify this
+ * token at the moment.'] }`, described as "returned when the backend is
+ * unreachable" — was removed here in Phase 6C. It was already unreachable
+ * (this is only called from the `success` branch, where `data` is non-null),
+ * but it encoded precisely the defect H1 removed: an outage rendered as a
+ * HIGH security verdict. Leaving it in place meant one careless re-wiring
+ * would reintroduce it. Backend failures are now their own outcomes and are
+ * rendered by renderUnavailableState, which asserts nothing about the token.
  */
-function mapScanToAnalysis(scan: ScanResponse | null): TokenAnalysis {
-  if (!scan) {
-    return FALLBACK_ANALYSIS;
-  }
-
+function mapScanToAnalysis(scan: ScanResponse): TokenAnalysis {
   const base: TokenAnalysis = {
     riskLevel: mapRiskLevel(scan.risk.level),
     tradeability: mapTradeability(scan.risk.tradeability),
@@ -661,15 +659,28 @@ export const onTransaction: OnTransactionHandler = async ({
     };
   }
 
-  // Parse chainId — MetaMask sends format like "eip155:1"
-  let chain = 'eth';
-  if (chainId) {
-    const parts = chainId.split(':');
-    const numericId = parts.length > 1 ? parts[1] : parts[0];
-    if (numericId === '1' || numericId === undefined) {
-      chain = 'eth';
-    }
+  // ── CHAIN GATE ──────────────────────────────────────────────────────
+  //
+  // `endowment:transaction-insight` cannot be scoped to a chain — its only
+  // allowed caveats are TransactionOrigin and MaxRequestTime — so this handler
+  // fires on EVERY EVM network the user transacts on: Polygon, Base,
+  // Arbitrum, BSC, all of them.
+  //
+  // The previous code initialised `chain = 'eth'` and every branch reassigned
+  // 'eth', so the real chain was discarded and every transaction was sent to
+  // the simulator labelled Ethereum. The simulator resolves exactly one RPC —
+  // snap-platform txSimulator.ts:35-37 returns a URL only for 'eth' — so a
+  // Base transaction was simulated against Ethereum mainnet. The same address
+  // on another chain is a DIFFERENT contract, so the verdict shown to the user
+  // described something other than the transaction they were about to sign.
+  //
+  // That is a fabricated verdict, and it also sent transaction data on chains
+  // no public disclosure covers. Until the simulator supports a chain, the
+  // honest answer is that we have nothing to say about it.
+  if (!isSupportedTransactionChain(chainId)) {
+    return { content: renderFallbackWarning() };
   }
+  const chain = 'eth';
 
   // Call simulation backend (2s timeout, never throws)
   const result = await simulateTransaction({

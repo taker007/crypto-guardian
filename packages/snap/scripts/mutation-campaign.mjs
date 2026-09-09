@@ -119,6 +119,14 @@ const MUTANTS = [
     to: "body: JSON.stringify({ token: tokenAddress, chainId, holder: '0xdeadbeef' }),",
     test: 'test/outbound-privacy.test.ts',
   },
+  {
+    id: 'M12',
+    defect: 'chain gate removed — every EVM chain analysed as Ethereum',
+    file: 'src/chain.ts',
+    from: "  return SUPPORTED_EIP155_REFERENCES.has(parts[1] as string);",
+    to: '  return true;',
+    test: 'test/chain-gate.test.ts',
+  },
 ];
 
 let killed = 0;
