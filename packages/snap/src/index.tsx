@@ -416,13 +416,18 @@ function renderAnalysis(analysis: TokenAnalysis, conversion: ConversionSignals |
 
       {analysis.confidencePercent !== undefined && (
         <Row label={c.labelConfidence}>
-          <Text><Bold>{analysis.confidencePercent}%</Bold></Text>
+          {/* String(): snaps-sdk children accept string | boolean | null and
+              NEVER a number. A raw number here is rejected by snap_dialog's
+              param validation with `invalidParams`, so the whole panel fails
+              to render. TypeScript reported this as TS2322 on this exact line
+              and it was pinned as "baseline". */}
+          <Text><Bold>{String(analysis.confidencePercent)}%</Bold></Text>
         </Row>
       )}
 
       {analysis.sourcesUsed !== undefined && (
         <Row label={c.labelSources}>
-          <Text><Bold>{analysis.sourcesUsed} checked</Bold></Text>
+          <Text><Bold>{String(analysis.sourcesUsed)} checked</Bold></Text>
         </Row>
       )}
 
