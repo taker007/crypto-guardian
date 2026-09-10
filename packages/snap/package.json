@@ -28,7 +28,8 @@
     "test": "jest",
     "taxonomy:check": "node scripts/extract-backend-taxonomy.mjs && git diff --exit-code -- test/backend-taxonomy.json",
     "matrix:update": "UPDATE_MATRIX=1 jest test/rendering-matrix.test.ts",
-    "verify:artifact": "node scripts/verify-artifact.mjs"
+    "verify:artifact": "node scripts/verify-artifact.mjs",
+    "typecheck:budget": "node scripts/typecheck-budget.mjs"
   },
   "dependencies": {
     "@metamask/snaps-sdk": "~10.3.0"

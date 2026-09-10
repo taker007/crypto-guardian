@@ -88,7 +88,13 @@ function mapScanToAnalysis(scan: ScanResponse): TokenAnalysis {
     base.tokenSymbol = scan.intel.tokenSymbol;
     base.confidencePercent = scan.intel.confidenceScore;
     base.sourcesUsed = scan.intel.sourcesAvailable;
-    base.sourceNames = scan.intel.sourceNames;
+    // `sourceNames` was widened to optional in Phase 6C (production removed it
+    // from /api/scan in f950349 and it is never present on this path). Under
+    // exactOptionalPropertyTypes, assigning `undefined` to an optional
+    // property is an error — assign only when it is actually there.
+    if (scan.intel.sourceNames) {
+      base.sourceNames = scan.intel.sourceNames;
+    }
     base.intelObservations = observations;
     base.recommendation = scan.intel.recommendation;
     base.riskSummary = riskSummary;
@@ -440,7 +446,7 @@ function renderAnalysis(analysis: TokenAnalysis, conversion: ConversionSignals |
         <Box>
           <Divider />
           <Text><Bold>{c.sectionIntelObservations}</Bold></Text>
-          {analysis.intelObservations.map((obs, _index) => (
+          {analysis.intelObservations.map((obs, index) => (
             // Keyed by index, not by a 10-character prefix: the curated
             // vocabulary now contains several observations sharing one —
             // "Very high fee when buying" / "…when selling" / "Very high fees
