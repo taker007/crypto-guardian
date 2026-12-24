@@ -1,3 +1,6 @@
+> [!WARNING]
+> **CryptoGuardians has closed (December 2026).** This MetaMask Snap and the CryptoGuardians service are retired and no longer maintained. The backing API no longer returns results. Do not install or use this Snap; if it is installed in MetaMask, you can remove it. The repository is kept read-only for reference.
+
 # Crypto Guardian
 
 Crypto Guardian is a MetaMask SNAP that provides advisory risk signals for Ethereum tokens. It displays informational dialogs via `snap_dialog` to help users make informed decisions before interacting with a token.
